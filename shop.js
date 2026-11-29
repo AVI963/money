@@ -235,7 +235,7 @@
     }
 
     const localMatches = Object.values(priceMemory)
-      .filter((m) => m.name.toLowerCase().includes(term.toLowerCase()))
+      .filter((m) => m && String(m.name || "").toLowerCase().includes(term.toLowerCase()))
       .slice(0, 4)
       .map((m) => ({ ...m, image: m.image || "", source: "זיכרון מחירים" }));
 
@@ -417,7 +417,7 @@
     const activeByName = new Map();
     for (const it of itemsById.values()) {
       if (!it.done) {
-        const norm = it.name.trim().toLowerCase();
+        const norm = String(it.name || "").trim().toLowerCase();
         const dup = activeByName.get(norm);
         if (dup) {
           if ((Number(it.updatedAt) || 0) >= (Number(dup.updatedAt) || 0)) {
@@ -441,6 +441,7 @@
     allMemKeys.forEach((k) => {
       const r = remote.priceMemory?.[k];
       const l = local.priceMemory?.[k];
+      if (!r && !l) return;
       if (!r) { mergedMemory[k] = { ...l, image: l.image || "" }; return; }
       if (!l) { mergedMemory[k] = { ...r, image: r.image || "" }; return; }
       const pick = (Number(l.updatedAt) || 0) >= (Number(r.updatedAt) || 0) ? l : r;
@@ -705,7 +706,8 @@
     try {
       return JSON.parse(txt);
     } catch {
-      return { items: [], priceMemory: {}, deletedIds: {}, warranties: [], deletedWarranties: {}, goals: [], deletedGoals: {} };
+      // do not treat a corrupt/partial remote file as empty: that would overwrite it with local data
+      throw new Error("drive_parse");
     }
   }
 

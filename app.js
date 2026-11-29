@@ -194,7 +194,10 @@ async function driveFetchWithRetry(url, opts = {}, retried = false) {
   }
   if (res.status === 403) {
     let reason = ''; try { const j = await res.clone().json(); reason = String((j.error && j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || '') } catch (e) { }
-    if (/ratelimit/i.test(reason) && !retried) { await new Promise(r => setTimeout(r, 1100 + Math.floor(Math.random() * 500))); return driveFetchWithRetry(url, opts, true) }
+    if (/ratelimit/i.test(reason)) {
+      if (!retried) { await new Promise(r => setTimeout(r, 1100 + Math.floor(Math.random() * 500))); return driveFetchWithRetry(url, opts, true) }
+      const rl = new Error('Google Drive מגביל זמנית את קצב הבקשות, נסה שוב בעוד רגע'); rl.code = 429; throw rl;
+    }
     if (reason === 'insufficientFilePermissions') { const e2 = new Error('אין לך הרשאת עריכה לקובץ או לתיקייה הזאת (צפייה בלבד)'); e2.code = 403; e2.readOnly = true; throw e2 }
     const err = new Error('חסרה הרשאת גישה מלאה ל-Google Drive (403) — לחץ על סנכרן לאישור מחדש');
     err.code = 403;
@@ -3236,8 +3239,11 @@ function draw(skipAnim = false) {
   animNums(skipAnim);
 }
 
+const scrbCache = new WeakMap();
 function scrubAt(box, clientX) {
-  let pts; try { pts = JSON.parse(decodeURIComponent(box.dataset.scrb)) } catch (e) { return }
+  let pts; const raw = box.dataset.scrb, hit = scrbCache.get(box);
+  if (hit && hit.raw === raw) pts = hit.pts;
+  else { try { pts = JSON.parse(decodeURIComponent(raw)) } catch (e) { return } scrbCache.set(box, { raw, pts }) }
   const svg = box.querySelector('svg'), tip = box.querySelector('.scrub-tip'), ln = box.querySelector('.scrub-ln'), dot = box.querySelector('.scrub-dot'), ring = box.querySelector('.scrub-dot-ring');
   if (!svg || !tip || !pts || !pts.length) return;
   const r = svg.getBoundingClientRect(), relX = ((clientX - r.left) / Math.max(r.width, 1)) * 340;

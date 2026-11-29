@@ -1,4 +1,4 @@
-const C = 'money-v28';
+const C = 'money-v29';
 const CORE_ASSETS = [
   './',
   'index.html',
@@ -40,25 +40,32 @@ self.addEventListener('fetch', e => {
   if (!isAppAsset) return;
 
   if (isSameOrigin) {
-    e.respondWith(
-      fetch(e.request).then(res => {
-        if (res && res.ok) {
+    e.respondWith((async () => {
+      try {
+        // network-first, but fall back to cache if the network is slow (flaky connections)
+        const res = await Promise.race([
+          fetch(e.request),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))
+        ]);
+        if (res && res.status === 200) {
           const clone = res.clone();
-          caches.open(C).then(c => c.put(e.request, clone));
+          caches.open(C).then(c => c.put(e.request, clone)).catch(() => {});
         }
         return res;
-      }).catch(err => caches.match(e.request, { ignoreSearch: true }).then(m => {
+      } catch (err) {
+        const m = await caches.match(e.request, { ignoreSearch: true })
+          || (e.request.mode === 'navigate' ? await caches.match('index.html') : null);
         if (m) return m;
         throw err;
-      }))
-    );
+      }
+    })());
     return;
   }
 
   e.respondWith(
     caches.match(e.request).then(cached => {
       const netFetch = fetch(e.request).then(res => {
-        if (res && (res.ok || res.type === 'opaque')) {
+        if (res && (res.status === 200 || res.type === 'opaque')) {
           const clone = res.clone();
           caches.open(C).then(c => c.put(e.request, clone));
         }
