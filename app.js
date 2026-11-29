@@ -353,9 +353,38 @@ async function parseExcel(type, buffer) {
   }
 }
 
-async function getFileBuffer(name) {
+let forceReload = false;
+const fileSig = {};
+function dataKnown(kind) {
+  return kind === 'exp' ? S.exp.length > 0 : kind === 'inv' ? (S.inv.length > 0 || S.pen.length > 0 || S.docs.length > 0) : kind === 'ins' ? !!S.ins : kind === 'mort' ? !!S.mort : false;
+}
+let acctEmail = ls('acct') || '';
+function fixDriveUrl(u) {
+  try {
+    const url = new URL(u);
+    if (!/^(drive|docs)\.google\.com$/.test(url.hostname) || !acctEmail || url.searchParams.has('authuser')) return u;
+    url.searchParams.set('authuser', acctEmail);
+    return url.toString();
+  } catch (e) { return u }
+}
+async function ensureAcct() {
+  if (acctEmail || !token) return;
+  try {
+    const r = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
+    if (!r.ok) return;
+    const j = await r.json(), m = j.user && j.user.emailAddress;
+    if (m) { acctEmail = m; ls('acct', m) }
+  } catch (e) { }
+}
+function tgHas(k) { try { const v = JSON.parse(localStorage.getItem('tg_' + k) || 'null'); return !!(v && v.o) } catch (e) { return false } }
+if (window.TG) {
+  TG.hooks.gl = { orderOk: () => (S.glSort || 'manual') === 'manual', onOrder: () => { S.glSort = 'manual' } };
+  TG.hooks.home = { onOrder: ids => { const m = Object.fromEntries(getHomeList().map(x => [x.id, x])); saveHomeList(ids.map(i => m[i]).filter(Boolean)) } };
+  TG.hooks.qa = { onOrder: ids => { const m = Object.fromEntries(getQaList().map(x => [x.id, x])); saveQaList(ids.map(i => m[i]).filter(Boolean)) } };
+}
+async function getFileBuffer(name, kind) {
   const q = encodeURIComponent((name[0] == '=' ? "name = '" + name.slice(1) + "'" : "name contains '" + name + "'") + " and trashed=false and mimeType!='application/vnd.google-apps.folder'");
-  const listRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=' + encodeURIComponent('modifiedTime desc') + '&q=' + q);
+  const listRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=files(id,name,modifiedTime,md5Checksum)&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=' + encodeURIComponent('modifiedTime desc') + '&q=' + q);
   const l = await listRes.json();
   if (l.error) {
     const e = new Error(l.error.message || 'שגיאת Google Drive');
@@ -363,15 +392,20 @@ async function getFileBuffer(name) {
     throw e;
   }
   if (!l.files || !l.files.length) throw new Error('לא נמצא בדרייב קובץ ששמו כולל: ' + name);
+  if (kind) {
+    const f0 = l.files[0], sig = f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null; /* unchanged: skip download + parse */
+    fileSig[kind] = sig;
+  }
   const mediaRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files/' + l.files[0].id + '?alt=media&supportsAllDrives=true');
   if (!mediaRes.ok) throw new Error('שגיאה בהורדת הקובץ מהדרייב (' + mediaRes.status + ')');
   return mediaRes.arrayBuffer();
 }
 
-async function getAnyBuffer(names) {
+async function getAnyBuffer(names, kind) {
   let er;
   for (const n of names) {
-    try { return await getFileBuffer(n) }
+    try { return await getFileBuffer(n, kind) }
     catch (x) { er = x; if (x.code === 401 || x.code === 403 || /פג/.test(x.message)) throw x }
   }
   throw er || new Error('לא נמצא קובץ תואם');
@@ -414,8 +448,8 @@ async function load() {
         if (!S.pv.from) setPr('12');
       };
 
-      const expTask = getFileBuffer(FILES.exp).then(buf => parseExcel('exp', buf)).then(d => {
-        if (!hadUI) {
+      const expTask = getFileBuffer(FILES.exp, 'exp').then(buf => buf ? parseExcel('exp', buf) : { unchanged: true }).then(d => {
+        if (!hadUI && !d.unchanged) {
           applyExpData(d);
           renderedEarly = true;
           $('nav').hidden = false;
@@ -423,22 +457,24 @@ async function load() {
         }
         return d;
       });
-      const invTask = getFileBuffer(FILES.inv).then(buf => parseExcel('inv', buf));
-      const insTask = getFileBuffer(FILES.ins).then(buf => parseExcel('ins', buf));
-      const mortTask = getAnyBuffer(FILES.mort).then(buf => parseExcel('mort', buf));
+      const invTask = getFileBuffer(FILES.inv, 'inv').then(buf => buf ? parseExcel('inv', buf) : { unchanged: true });
+      const insTask = getFileBuffer(FILES.ins, 'ins').then(buf => buf ? parseExcel('ins', buf) : { unchanged: true });
+      const mortTask = getAnyBuffer(FILES.mort, 'mort').then(buf => buf ? parseExcel('mort', buf) : { unchanged: true });
 
       const [expRes, invRes, insRes, mortRes] = await Promise.allSettled([expTask, invTask, insTask, mortTask]);
 
       if (expRes.status === 'rejected') throw expRes.reason;
-      if (!renderedEarly) applyExpData(expRes.value);
+      if (!renderedEarly && !expRes.value.unchanged) applyExpData(expRes.value);
 
-      if (invRes.status === 'fulfilled') {
+      if (invRes.status === 'fulfilled' && invRes.value.unchanged) { S.invErr = ''; }
+      else if (invRes.status === 'fulfilled') {
         S.inv = invRes.value.inv; S.pen = invRes.value.pen; S.docs = invRes.value.docs; S.invErr = '';
       } else {
         S.invErr = invRes.reason && invRes.reason.message ? invRes.reason.message : String(invRes.reason || '');
       }
 
-      if (insRes.status === 'fulfilled') {
+      if (insRes.status === 'fulfilled' && insRes.value.unchanged) { S.insErr = ''; }
+      else if (insRes.status === 'fulfilled') {
         S.ins = reviveInsDates(insRes.value); S.insErr = '';
       } else {
         const msgIns = insRes.reason && insRes.reason.message ? insRes.reason.message : String(insRes.reason || '');
@@ -446,7 +482,8 @@ async function load() {
         if (/לא נמצא|מבנה/.test(msgIns)) S.ins = null;
       }
 
-      if (mortRes.status === 'fulfilled') {
+      if (mortRes.status === 'fulfilled' && mortRes.value.unchanged) { S.mortErr = ''; }
+      else if (mortRes.status === 'fulfilled') {
         S.mort = reviveMortDates(mortRes.value); S.mortErr = '';
       } else {
         const msgMort = mortRes.reason && mortRes.reason.message ? mortRes.reason.message : String(mortRes.reason || '');
@@ -456,12 +493,14 @@ async function load() {
 
       S.syncAt = Date.now();
       saveSnap();
+      [['exp', expRes], ['inv', invRes], ['ins', insRes], ['mort', mortRes]].forEach(([k, r]) => { if (r.status === 'fulfilled' && !r.value.unchanged && fileSig[k]) ls('fm_' + k, fileSig[k]) });
       recordNetWorthSnap();
       S.rt2 = 0;
       S.syncing = false;
       $('nav').hidden = false;
       draw(renderedEarly);
       S.files = null;
+      ensureAcct();
       if (S.tab == 'more' && (S.sub == 'dc' || S.sub == 'wr')) loadFiles();
       if (S.inv.length) quotes();
       if (window._shopSync) window._shopSync('pull', true);
@@ -478,6 +517,7 @@ async function load() {
       if (S.exp.length || salMap()) draw();
       else msg(`${esc(e.message)}<br><br><button class="go" ${S.scopeErr ? 'data-sync-consent' : 'data-sync'}>${S.scopeErr ? 'אשר הרשאות Drive מחדש' : 'נסה שוב'}</button>`, true);
     } finally {
+      forceReload = false;
       loadPromise = null;
     }
   })();
@@ -982,6 +1022,7 @@ function dc0() {
   }
 
   const allCount = L.length;
+  S.dcTotal = allCount; ls('dc_total', String(allCount));
   const dcWithDays = L.map(d => {
     const days = d.x ? Math.round((d.x - now) / 864e5) : null;
     const st = days === null ? 'none' : days < 0 ? 'expired' : days <= 90 ? 'soon' : 'valid';
@@ -1049,9 +1090,9 @@ function dc0() {
   </div>
   <div class="chips"><button class="chip2 ${S.dcf ? '' : 'on'}" data-dcf="">כל הקטגוריות</button>${cs.map(c => `<button class="chip2 ${S.dcf == c ? 'on' : ''}" data-dcf="${encodeURIComponent(c)}">${esc(c)}</button>`).join('')}</div>${F == 'loading' ? '<p class="mut">טוען קבצים מהדרייב...</p>' : (F == 'err' ? '<div class="bn"><span>לא ניתן לטעון קבצים מהדרייב</span><button type="button" data-fl>נסה שוב</button></div>' : '')}` +
     (L.length ? (viewMode === 'grid'
-      ? `<div class="pw-dc-grid">${L.map(d => {
+      ? `<div class="pw-dc-grid" data-tgrid="dc">${L.map(d => {
         const n = d.days, tx = n === null ? 'ללא תוקף' : n < 0 ? 'פג' : n < 60 ? n + ' ימים' : n < 730 ? Math.round(n / 30.4) + ' חודשים' : Math.round(n / 365) + ' שנים', cl = n === null ? 'mut' : n < 0 ? 'neg' : n < 90 ? 'amb' : 'pos';
-        return `<div class="pw-dc-tile ${d.missing ? 'missing' : ''}">
+        return `<div class="pw-dc-tile ${d.missing ? 'missing' : ''}" data-tid="${esc(d.n)}">
           <div class="row" style="padding:0;gap:6px"><span class="pl ${cl}" style="margin:0">${tx}</span>${d.sens ? '<span class="pw-sync-pill" title="מסמך רגיש">🔒 רגיש</span>' : ''}</div>
           <b style="font-size:14px">${esc(d.n)}</b>
           <div class="mut" style="font-size:12px">${[esc(d.who), esc(d.cat), d.x ? 'עד ' + dl(d.x) : ''].filter(Boolean).join(' · ') || 'ללא פרטים נוספים'}</div>
@@ -1068,7 +1109,8 @@ function dc0() {
 
 const W_CAT_ICO = { 'מוצרי חשמל': '🔌', 'רכב': '🚗', 'ריהוט': '🛋️', 'אלקטרוניקה ומחשבים': '💻', 'בית וגינה': '🏡', 'שונות': '📦' };
 const NW_HIST_KEY = 'my_money_nw_history_v1';
-const driveThumbUrl = id => id ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w400` : '';
+const driveThumbUrl = id => id ? ((window.IMG && IMG.url(id)) || `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w400`) : '';
+const driveBigThumbUrl = id => id ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200` : '';
 const normalizeWarranty = w => {
   if (!w || typeof w !== 'object') return null;
   const atts = Array.isArray(w.attachments) ? w.attachments.filter(a => a && (a.link || a.id)) : [];
@@ -1291,14 +1333,14 @@ function wr() {
     return `<button class="chip2 ${S.wrCat === c ? 'on' : ''}" data-wrc="${encodeURIComponent(c)}">${esc(c)}${cCnt ? ` (${cCnt})` : ''}</button>`;
   }).join('')}
   </div>`+
-    (filtered.length ? `<div class="w-grid">${filtered.map(d => {
+    (filtered.length ? `<div class="w-grid" data-tgrid="wr">${filtered.map(d => {
       const n = d.n;
       const tx = n === null ? 'ללא תוקף' : n < 0 ? 'פג' : n < 60 ? n + ' ימים' : n < 730 ? Math.round(n / 30.4) + ' חוד׳' : Math.round(n / 365) + ' שנים';
       const cl = n === null ? 'mut' : n < 0 ? 'neg' : n < 90 ? 'amb' : 'pos';
       const meta = [d.cat, d.store, Number(d.price) > 0 ? fmt(d.price) : '', d.x ? 'עד ' + dl(d.x) : ''].filter(Boolean).map(esc).join(' · ');
       const catEmoji = W_CAT_ICO[d.cat] || '🧾';
       const primaryLink = (d.atts[0] && d.atts[0].link) || d.coverLink || '';
-      return `<div class="w-card" data-w-view="${esc(d.id)}" role="button" tabindex="0">
+      return `<div class="w-card" data-tid="${esc(d.id)}" data-w-view="${esc(d.id)}" role="button" tabindex="0">
       <div class="w-thumb">${d.coverImg ? `<img src="${esc(d.coverImg)}" alt="" loading="lazy" onerror="this.remove()">` : catEmoji}</div>
       <div class="w-body">
         <div class="w-top">
@@ -1381,9 +1423,9 @@ function gl() {
   const remCost = Math.max(0, totCost - totSaved);
   const overallPct = totCost > 0 ? Math.min(100, Math.round((totSaved / totCost) * 100)) : 0;
 
-  const ordEd = !!S.glOrderEdit;
+  const ordEd = false;
   const flt = S.glFilter || 'all';
-  const srt = S.glSort || 'prio';
+  const srt = S.glSort || (tgHas('gl') ? 'manual' : 'prio');
 
   let list = all.filter(g => {
     if (flt === 'do') return !g.done && g.type === 'do';
@@ -1478,8 +1520,6 @@ function gl() {
     <div class="row" style="padding:0 0 10px">
       <div><h2 style="margin:0">🎯 יעדים ורכישות</h2><span class="lb">תכנון, תיעדוף ומעקב חיסכון</span></div>
       <div style="display:flex;gap:6px;align-items:center">
-        ${ordEd ? `<button type="button" class="chip2" data-gl-ord-reset style="padding:6px 10px;font-size:12px">איפוס</button>` : ''}
-        <button type="button" class="chip2 ${ordEd ? 'on' : ''}" data-gl-ord-tog style="padding:6px 11px;font-size:12px">${ordEd ? 'סיום ✓' : 'סדר כרטיסים ✎'}</button>
         <button type="button" class="pr" data-gl-open style="background:var(--g);color:#fff;padding:8px 14px;font-size:13px">+ חדש</button>
       </div>
     </div>
@@ -1496,7 +1536,7 @@ function gl() {
     ${!ordEd ? `<button type="button" class="chip2" data-gls style="margin-inline-start:auto;font-size:12px">${sortLbl}</button>` : `<span class="lb" style="margin-inline-start:auto;font-size:11.5px">הזז כרטיסים עם ▲ / ▼</span>`}
   </div>
 
-  ${!list.length ? `<div class="card"><p class="mut" style="margin:0;text-align:center">אין פריטים בקטגוריה זו.</p></div>` : `<div class="gl-grid ${ordEd ? 'ord-mode' : ''}">${list.map((g, idx) => {
+  ${!list.length ? `<div class="card"><p class="mut" style="margin:0;text-align:center">אין פריטים בקטגוריה זו.</p></div>` : `<div class="gl-grid" data-tgrid="gl">${list.map((g, idx) => {
     const cost = Number(g.cost) || 0;
     const saved = Math.min(cost, Number(g.saved) || 0);
     const pctVal = cost > 0 ? Math.min(100, Math.round((saved / cost) * 100)) : (g.done ? 100 : 0);
@@ -1504,8 +1544,8 @@ function gl() {
     const fbIcon = g.type === 'do' ? '✨' : '🛍️';
     const gCovId = g.coverId || extractDriveId(g.coverLink || '');
     const gImgSrc = gCovId ? driveThumbUrl(gCovId) : String(g.coverLink || '').trim();
-    const thumbHtml = /^(https?:\/\/|data:image\/)/i.test(gImgSrc)
-      ? `<div class="gl-thumb ${ordEd ? '' : 'gl-thumb-zoom'}" ${ordEd ? '' : `data-gl-zoom="${esc(gImgSrc)}" data-gl-zoom-title="${esc(g.title)}" title="לחץ להגדלת התמונה"`}><img src="${esc(gImgSrc)}" alt="${esc(g.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="gl-thumb-fb" style="display:none">${fbIcon}</span></div>`
+    const thumbHtml = /^(https?:\/\/|data:image\/|blob:)/i.test(gImgSrc)
+      ? `<div class="gl-thumb ${ordEd ? '' : 'gl-thumb-zoom'}" ${ordEd ? '' : `data-gl-zoom="${esc(gCovId ? driveBigThumbUrl(gCovId) : gImgSrc)}" data-gl-zoom-title="${esc(g.title)}" title="לחץ להגדלת התמונה"`}><img src="${esc(gImgSrc)}" alt="${esc(g.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="gl-thumb-fb" style="display:none">${fbIcon}</span></div>`
       : `<div class="gl-thumb"><span class="gl-thumb-fb">${fbIcon}</span></div>`;
 
     const ordCtrls = ordEd ? `<div class="ord-card-ctrls" onclick="event.stopPropagation()">
@@ -1514,7 +1554,7 @@ function gl() {
       <button type="button" class="med-btn" data-gl-mv="${esc(g.id)}:1" ${idx === list.length - 1 ? 'disabled' : ''} aria-label="הזז למטה">▼</button>
     </div>` : `<button type="button" class="shop-check" data-gl-tog="${esc(g.id)}" onclick="event.stopPropagation()" aria-label="סמן הושג">${g.done ? '✓' : ''}</button>`;
 
-    return `<div class="gl-card ${g.done ? 'done' : ''} ${ordEd ? 'ord-card' : ''}" ${ordEd ? '' : `data-gl-edit="${esc(g.id)}" role="button" tabindex="0"`}>
+    return `<div class="gl-card ${g.done ? 'done' : ''}" data-tid="${esc(g.id)}" data-gl-edit="${esc(g.id)}" role="button" tabindex="0">
       ${ordCtrls}
       ${thumbHtml}
       <div class="gl-body">
@@ -1868,7 +1908,7 @@ function getMoreList() {
   const insNx = S.ins && S.ins.pay ? S.ins.pay.find(p => p.d > now) : null;
   const cpTot = S.cp.length ? fmt(T(S.cp, 'a')) : '';
   const wCnt = window._getWarranties ? window._getWarranties().length : 0;
-  const dcCnt = S.docs.length ? S.docs.length + ' מסמכים' : '';
+  const dcN = S.dcTotal != null ? S.dcTotal : (parseInt(ls('dc_total')) || S.docs.length), dcCnt = dcN ? dcN + ' מסמכים' : '';
   const wrCnt = wCnt ? wCnt + ' קבלות' : '';
   const glList = window._getGoals ? window._getGoals().filter(g => !g.done) : [];
   const glTot = glList.reduce((s, g) => s + (Number(g.cost) || 0), 0);
@@ -1900,20 +1940,13 @@ function more() {
   const views = { ins, cp, dc, wr, mt, sl, gl, fire: fireView };
   if (S.sub && views[S.sub]) return `<button class="pr" data-sub="" style="margin:4px 0 10px">← חזרה</button>` + views[S.sub]();
   S.sub = '';
-  const list = getMoreList(), ed = S.moreEdit;
-  return `<div class="row pw-more-bar"><span class="lb">${ed ? 'שנה גודל (ריבוע/רחב) והזז מיקום' : 'כלים ומודולים נוספים · התאמה אישית'}</span><div style="display:flex;gap:6px">${ed ? `<button class="chip2" data-med-reset style="padding:4px 10px;font-size:12px">איפוס</button>` : ''}<button class="chip2 ${ed ? 'on' : ''}" data-med-tog style="padding:4px 12px;font-size:12px">${ed ? 'סיום עריכה ✓' : 'ערוך פריסה ✎'}</button></div></div>
-  <div class="mgrid">${list.map((it, idx) => {
-    const ctrl = ed ? `<div class="med-bar">
-      <button class="med-btn" data-med-sz="${it.id}">${it.wide ? 'הפוך לריבוע' : 'הפוך לרחב'}</button>
-      <button class="med-btn" data-med-mv="${idx}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="הזז למעלה">▲</button>
-      <button class="med-btn" data-med-mv="${idx}:1" ${idx === list.length - 1 ? 'disabled' : ''} aria-label="הזז למטה">▼</button>
-    </div>`: '';
-    return `<div class="mtile ${it.wide ? 'wide' : ''} ${ed ? 'editing' : ''}" ${ed ? '' : `data-sub="${it.id}" role="button" tabindex="0"`}>
-      ${it.wide
-        ? `<div style="display:flex;align-items:center;gap:12px;min-width:0"><span class="ci" style="background:${it.col}1c">${it.i}</span><div style="min-width:0"><b>${it.t}</b><small>${it.s}</small></div></div>${ed ? ctrl : (it.bdg ? `<span class="mt-badge">${it.bdg}</span>` : '<span>←</span>')}`
-        : `<div class="mt-top"><span class="ci" style="background:${it.col}1c">${it.i}</span>${!ed && it.bdg ? `<span class="mt-badge">${it.bdg}</span>` : ''}</div><div><b>${it.t}</b><small>${it.s}</small></div>${ctrl}`}
-    </div>`;
-  }).join('')}</div>`;
+  if (S.files == null && token && navigator.onLine !== false) setTimeout(() => { if (S.files == null && !S.sub) loadFiles() }, 0);
+  const list = getMoreList();
+  return `<div class="row pw-more-bar"><span class="lb">כלים ומודולים נוספים</span></div>
+  <div class="mgrid" data-tgrid="more" data-tgsize="always">${list.map(it => `<div class="mtile" data-tid="${it.id}" data-tsz="${it.wide ? '2x1' : '1x1'}" data-sub="${it.id}" role="button" tabindex="0">
+      <div class="mt-top"><span class="ci" style="background:${it.col}1c">${it.i}</span>${it.bdg ? `<span class="mt-badge">${it.bdg}</span>` : ''}</div>
+      <div class="mt-txt"><b>${it.t}</b><small>${it.s}</small></div>
+    </div>`).join('')}</div>`;
 }
 const greet = () => { const h = new Date().getHours(); return h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 18 ? 'צהריים טובים' : 'ערב טוב' };
 function insights(cs, cav) {
@@ -2004,16 +2037,16 @@ function quickActionsCard() {
     <div class="qa-hdr">
       <h2>פעולות מהירות</h2>
       <div style="display:flex;gap:6px">
-        ${ed ? `<button type="button" class="qa-reset-btn" data-qa-reset>איפוס</button>` : ''}
+        ${ed ? `<button type="button" class="chip2" data-qa-reset style="padding:3px 10px;font-size:11.5px">איפוס</button>` : ''}
         <button type="button" class="chip2 ${ed ? 'on' : ''}" data-qa-tog style="padding:3px 10px;font-size:11.5px">${ed ? 'סיום ✓' : 'התאמה ✎'}</button>
       </div>
     </div>
-    ${ed ? `<div class="qa-edit-list">${list.map((it, idx) => `<div class="qa-edit-row">
-      <span>${it.i} <b>${esc(it.t)}</b> <small class="mut">${it.hidden ? '(מוסתר)' : '(מוצג)'}</small></span>
+    ${ed ? `<div class="qa-edit-list" data-tglist="qa">${list.map((it, idx) => `<div class="qa-edit-row" data-tid="${it.id}">
+      <span><i class="tg-grip" aria-hidden="true">⋮⋮</i>${it.i} <b>${esc(it.t)}</b> <small class="mut">${it.hidden ? '(מוסתר)' : '(מוצג)'}</small></span>
       <div class="hlay-ctrls">
         <button type="button" class="med-btn" data-qa-mv="${idx}:-1" ${idx === 0 ? 'disabled' : ''}>▲</button>
         <button type="button" class="med-btn" data-qa-mv="${idx}:1" ${idx === list.length - 1 ? 'disabled' : ''}>▼</button>
-        <button type="button" class="btn-secondary" data-qa-vis="${it.id}" style="padding:3px 8px;font-size:11px">${it.hidden ? 'הצג' : 'הסתר'}</button>
+        <button type="button" class="chip2" data-qa-vis="${it.id}" style="padding:3px 10px;font-size:11px">${it.hidden ? 'הצג' : 'הסתר'}</button>
       </div>
     </div>`).join('')}</div>`
       : `<div class="qa-grid">${(visible.length ? visible : list.slice(0, 5)).map(it => `<button type="button" class="qa-btn" ${it.attr}><span>${it.i}</span><span>${esc(it.t)}</span></button>`).join('')}</div>`}
@@ -2092,14 +2125,14 @@ function financialHealthCard(tot, inc, avgExp, inCar = false) {
 function renderHomeModules(tot, inc, avg, cs, cav, ys, i) {
   const list = getHomeList();
   const ed = S.homeEdit;
-  const bar = `<div class="hlay-bar"><span class="lb">${ed ? 'התאם סדר והצגת כרטיסים במסך הבית' : 'סידור מודולרי של מסך הבית'}</span><div style="display:flex;gap:6px">${ed ? `<button type="button" class="btn-ghost" data-hed-reset style="padding:4px 10px;font-size:12px">איפוס</button>` : ''}<button type="button" class="btn-secondary ${ed ? 'on' : ''}" data-hed-tog style="padding:4px 12px;font-size:12px">${ed ? 'סיום עריכה ✓' : 'סדר כרטיסים ✎'}</button></div></div>`;
+  const bar = `<div class="hlay-bar"><span class="lb">${ed ? 'התאם סדר והצגת כרטיסים במסך הבית' : 'סידור מודולרי של מסך הבית'}</span><div style="display:flex;gap:6px">${ed ? `<button type="button" class="chip2" data-hed-reset style="padding:3px 10px;font-size:11.5px">איפוס</button>` : ''}<button type="button" class="chip2 ${ed ? 'on' : ''}" data-hed-tog style="padding:3px 10px;font-size:11.5px">${ed ? 'סיום ✓' : 'סדר כרטיסים ✎'}</button></div></div>`;
   if (ed) {
-    return bar + `<div class="card hlay-card"><div class="qa-hdr"><h2>ניהול כרטיסי מסך הבית</h2><span class="lb">סדר והצגה</span></div><div class="qa-edit-list">${list.map((it, idx) => `<div class="hlay-item qa-edit-row">
-      <span><b>${esc(it.t)}</b> <small class="mut">${it.hidden ? '(מוסתר)' : '(מוצג)'}</small></span>
+    return bar + `<div class="card hlay-card"><div class="qa-hdr"><h2>ניהול כרטיסי מסך הבית</h2><span class="lb">סדר והצגה</span></div><div class="qa-edit-list" data-tglist="home">${list.map((it, idx) => `<div class="hlay-item qa-edit-row" data-tid="${it.id}">
+      <span><i class="tg-grip" aria-hidden="true">⋮⋮</i><b>${esc(it.t)}</b> <small class="mut">${it.hidden ? '(מוסתר)' : '(מוצג)'}</small></span>
       <div class="hlay-ctrls">
         <button type="button" class="med-btn" data-hed-mv="${idx}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="הזז למעלה">▲</button>
         <button type="button" class="med-btn" data-hed-mv="${idx}:1" ${idx === list.length - 1 ? 'disabled' : ''} aria-label="הזז למטה">▼</button>
-        <button type="button" class="btn-secondary" data-hed-vis="${it.id}" style="padding:4px 9px;font-size:11.5px">${it.hidden ? 'הצג' : 'הסתר'}</button>
+        <button type="button" class="chip2" data-hed-vis="${it.id}" style="padding:3px 10px;font-size:11.5px">${it.hidden ? 'הצג' : 'הסתר'}</button>
       </div>
     </div>`).join('')}</div></div>`;
   }
@@ -2358,7 +2391,7 @@ async function openDoc(name, person) {
   if (!S.files || S.files == 'err' || S.files == 'loading') await loadFiles();
   const F = S.files, all = F && typeof F === 'object' && Array.isArray(F.out) ? F.out : [], key = name.replace(/\(.*?\)/g, '').trim();
   let hit = all.filter(f => (f.g + ' ' + f.name).includes(key)); const h2 = person ? hit.filter(f => f.name.includes(person.split(' ')[0])) : []; if (h2.length) hit = h2;
-  if (hit.length == 1) open(hit[0].webViewLink, '_blank', 'noopener');
+  if (hit.length == 1) open(fixDriveUrl(hit[0].webViewLink), '_blank', 'noopener');
   else if (hit.length > 1) { S.pick = { name, hit }; draw(); scrollTo(0, 0) }
   else { S.pick = { name: name + ' (לא נמצאה התאמה, כל הקבצים)', hit: all }; draw(); scrollTo(0, 0) }
 }
@@ -2424,7 +2457,7 @@ async function onAuthCode(r) {
   try {
     const x = await post('/exchange', { code: r.code });
     if (!x || !x.access_token) { fail('שגיאת התחברות: ' + ((x && (x.error_description || x.error)) || 'לא התקבל אסימון גישה')); return }
-    setTok(x); ls('gd', '1'); S.scopeErr = false; S.err = '';
+    setTok(x); ls('gd', '1'); S.scopeErr = false; S.err = ''; acctEmail = ''; ls('acct', null);
     if (x.refresh_token) ls('rt', x.refresh_token);
     else showToast('התחברת בהצלחה (ללא חיבור קבוע — מומלץ לאשר הרשאות מחדש במידת הצורך)');
     await load();
@@ -3212,6 +3245,7 @@ function animNums(skipAnim = false) {
 }
 
 function draw(skipAnim = false) {
+  if (window.TG && TG.busy()) { setTimeout(() => draw(skipAnim), 350); return }
   const sp = document.getElementById('page-shopping');
   if (sp && sp.parentElement !== document.body) document.body.appendChild(sp);
   const slb = syncLabel(), dark = isDarkTheme();
@@ -3237,6 +3271,8 @@ function draw(skipAnim = false) {
   centerMonthStrip();
   updateSlFloat();
   animNums(skipAnim);
+  if (window.TG) TG.apply();
+  if (window.IMG) IMG.hydrate();
 }
 
 const scrbCache = new WeakMap();
@@ -3716,7 +3752,7 @@ document.addEventListener('click', async e => {
   }
   if ('qclr' in b.dataset) { vib(6); clearTimeout(qTimer); S.pv.q = ''; S.pv.dr = null; draw(true); const inp = document.querySelector('input[data-q]'); if (inp) inp.focus(); return }
   if ('syncConsent' in b.dataset) { vib(10); if (navigator.onLine === false) { showToast('אין חיבור לאינטרנט — מוצגים נתונים שמורים', 'err'); return } login(true); return }
-  if ('sync' in b.dataset) { vib(10); if (navigator.onLine === false) { showToast('אין חיבור לאינטרנט — מוצגים נתונים שמורים', 'err'); return } login(!!S.scopeErr); return }
+  if ('sync' in b.dataset) { forceReload = true; vib(10); if (navigator.onLine === false) { showToast('אין חיבור לאינטרנט — מוצגים נתונים שמורים', 'err'); return } login(!!S.scopeErr); return }
   if ('themeTog' in b.dataset) {
     vib(6);
     const next = isDarkTheme() ? 'light' : 'dark';
@@ -3767,7 +3803,7 @@ document.addEventListener('click', async e => {
   if ('fl' in b.dataset) loadFiles();
   if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'sl') syncSalDrive('pull') }
   if ('dcf' in b.dataset) { vib(6); S.dcf = decodeURIComponent(b.dataset.dcf); draw() }
-  if (b.dataset.l) open(decodeURIComponent(b.dataset.l), '_blank', 'noopener');
+  if (b.dataset.l) open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener');
 
   if (b.dataset.y) { vib(8); S.ym = +b.dataset.y; S.dnSel = null; S.mPick = false; draw() }
   if (b.dataset.dcv) { vib(6); S.dcView = b.dataset.dcv; draw(true); return; }

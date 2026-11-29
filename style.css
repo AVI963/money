@@ -2613,3 +2613,92 @@ main.pw-screen-anim {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
 }
+
+/* ==========================================================================
+   v29 Desktop fix: on >=1100px .view is a 12-col grid and only whitelisted
+   children spanned the full width; every other block (goals/warranty/docs
+   grids, filter rows, wrappers) was squeezed into 1/12 of the width.
+   ========================================================================== */
+@media (min-width:1100px){
+  .view > *{grid-column:1 / -1;min-width:0}
+}
+@media (min-width:1100px){
+  /* main had margin:auto, which makes a grid item shrink-to-fit its content */
+  .pw-desktop-shell > main{width:100%;margin:0 !important;justify-self:stretch}
+}
+
+/* ==========================================================================
+   v29 Tile layout engine (long-press / drag / per-card size)
+   ========================================================================== */
+.tg-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0 10px}
+.tg-bar .lb{font-size:11.5px}
+.tg-bar-btns{display:flex;gap:6px}
+.tg-bar .chip2{padding:4px 11px;font-size:12px}
+.tg-tile{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.tg-tile img{-webkit-user-drag:none;user-drag:none}
+.tg-edit > .tg-tile{touch-action:none;cursor:grab;position:relative;animation:tgWig .5s ease-in-out infinite alternate;outline:2px dashed color-mix(in srgb,var(--g,#059669) 55%,transparent);outline-offset:-2px}
+.tg-edit > .tg-tile *{pointer-events:none}
+.tg-edit > .tg-tile .tg-ctl,.tg-edit > .tg-tile .tg-ctl *{pointer-events:auto}
+.tg-edit > .tg-tile.tg-ph{animation:none;opacity:.28}
+@keyframes tgWig{from{transform:rotate(-.35deg)}to{transform:rotate(.35deg)}}
+@media (prefers-reduced-motion:reduce){.tg-edit > .tg-tile{animation:none}}
+.tg-dragging,.tg-dragging *{cursor:grabbing !important}
+.tg-ghost-wrap{opacity:.96;filter:drop-shadow(0 14px 22px rgba(15,23,42,.28));transform:scale(1.035)}
+.tg-ghost{animation:none !important;outline:0 !important}
+.tg-ctl{position:absolute;inset-inline:8px;bottom:8px;display:flex;justify-content:center;gap:4px;padding:4px;border-radius:12px;background:var(--card,#fff);box-shadow:0 2px 10px rgba(15,23,42,.18);z-index:3}
+.tg-sz{width:30px;height:26px;border-radius:8px;border:1px solid var(--line,#e2e8f0);background:transparent;display:grid;place-items:center;padding:0;cursor:pointer}
+.tg-sz.on{background:var(--pw-navy,#0f2240);border-color:var(--pw-navy,#0f2240)}
+.tg-ico{display:block;border:2px solid currentColor;border-radius:3px;color:var(--mut,#64748b)}
+.tg-sz.on .tg-ico{color:#fff}
+.tg-ico-1x1{width:10px;height:10px}.tg-ico-2x1{width:16px;height:9px}.tg-ico-1x2{width:9px;height:16px}.tg-ico-2x2{width:16px;height:16px}
+.tg-grip{font-style:normal;letter-spacing:-3px;color:var(--mut,#94a3b8);margin-inline-end:8px;cursor:grab;touch-action:none}
+[data-tglist] > .tg-row{touch-action:none;cursor:grab}
+[data-tglist] > .tg-row.tg-ph{opacity:.3}
+
+/* tile grids: spans + fixed row heights (only where sizes are enabled) */
+[data-tgrid].tg-on{display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;grid-auto-rows:minmax(var(--tg-row,150px),auto);grid-auto-flow:dense;gap:12px !important;align-items:stretch !important}
+@media(min-width:740px){[data-tgrid].tg-on{grid-template-columns:repeat(3,minmax(0,1fr)) !important}}
+@media(min-width:1100px){[data-tgrid].tg-on{grid-template-columns:repeat(4,minmax(0,1fr)) !important}}
+[data-tgrid].tg-on > .tg-tile{margin:0 !important;width:auto !important;max-width:none !important;min-width:0 !important;height:100%;box-sizing:border-box}
+[data-tgrid].tg-on > [data-sz="2x1"]{grid-column:span 2}
+[data-tgrid].tg-on > [data-sz="1x2"]{grid-row:span 2}
+[data-tgrid].tg-on > [data-sz="2x2"]{grid-column:span 2;grid-row:span 2}
+[data-tgrid="more"]{--tg-row:112px}
+[data-tgrid="gl"]{--tg-row:170px}
+[data-tgrid="wr"]{--tg-row:230px}
+[data-tgrid="dc"]{--tg-row:150px}
+
+/* more-menu tiles driven by size */
+.mgrid.tg-on .mtile{display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:14px;text-align:start}
+.mgrid.tg-on .mtile .mt-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mgrid.tg-on .mtile .mt-txt{min-width:0}
+.mgrid.tg-on .mtile[data-sz="2x1"]{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:12px}
+.mgrid.tg-on .mtile[data-sz="2x1"] .mt-top{display:contents}
+.mgrid.tg-on .mtile[data-sz="2x1"] .ci{grid-column:1}
+.mgrid.tg-on .mtile[data-sz="2x1"] .mt-txt{grid-column:2}
+.mgrid.tg-on .mtile[data-sz="2x1"] .mt-badge{grid-column:3;justify-self:end;grid-row:1}
+.mgrid.tg-on .mtile[data-sz="1x2"],.mgrid.tg-on .mtile[data-sz="2x2"]{padding:18px}
+.mgrid.tg-on .mtile[data-sz="2x2"] .ci,.mgrid.tg-on .mtile[data-sz="1x2"] .ci{transform:scale(1.25);transform-origin:right top}
+.mgrid.tg-on .mtile[data-sz="2x2"] b{font-size:18px}
+.mgrid.tg-edit .mtile{padding-bottom:46px}
+
+/* goals / warranties / documents: card layout follows the chosen size */
+.gl-grid.tg-on .gl-card{display:flex !important;flex-direction:column !important;align-items:stretch !important;gap:8px !important;padding:12px !important}
+.gl-grid.tg-on .gl-card .gl-thumb{width:100% !important;max-width:none !important;flex:1 1 auto !important;min-height:60px;height:auto !important}
+.gl-grid.tg-on .gl-card[data-sz="2x1"],.gl-grid.tg-on .gl-card[data-sz="2x2"]{}
+.gl-grid.tg-on .gl-card[data-sz="2x1"]{flex-direction:row !important;align-items:center !important}
+.gl-grid.tg-on .gl-card[data-sz="2x1"] .gl-thumb{width:110px !important;flex:none !important;height:100% !important}
+.gl-grid.tg-on .gl-card .gl-thumb img{width:100%;height:100%;object-fit:cover}
+.w-grid.tg-on .w-card{display:flex;flex-direction:column;gap:8px;padding:12px}
+.w-grid.tg-on .w-card .w-thumb{width:100%;flex:1 1 auto;min-height:70px;height:auto}
+.w-grid.tg-on .w-card[data-sz="2x1"]{flex-direction:row;align-items:center}
+.w-grid.tg-on .w-card[data-sz="2x1"] .w-thumb{width:38%;flex:none;height:100%}
+.w-grid.tg-on .w-card .w-body{flex:none}
+.pw-dc-grid.tg-on .pw-dc-tile{justify-content:space-between}
+.gl-grid.tg-edit .gl-card,.w-grid.tg-edit .w-card,.pw-dc-grid.tg-edit .pw-dc-tile{padding-bottom:46px !important}
+
+/* home edit rows: same pill style as the "התאמה" button */
+.hlay-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hlay-item .chip2,.qa-edit-row .chip2{white-space:nowrap}
+.qa-edit-row,.hlay-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:14px}
+.qa-edit-row .med-btn,.hlay-item .med-btn{border-radius:999px}

@@ -1,9 +1,11 @@
-const C = 'money-v29';
+const C = 'money-v30';
 const CORE_ASSETS = [
   './',
   'index.html',
   'style.css',
   'app.js',
+  'layout.js',
+  'imgcache.js',
   'shop.js',
   'manifest.json'
 ];
