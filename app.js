@@ -2673,33 +2673,53 @@ function donut(cs, tot) {
 }
 
 function fev(f, get) {
-  const T = f.replace(/\s+/g, '').replace(/^=/, '').match(/\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\d*\.?\d+%?|[A-Z]+(?=\()|<=|>=|<>|[-+*\/^(),<>=]/g) || []; let i = 0;
+  const T = String(f || '').replace(/^=/, '').match(/"[^"]*"|\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|(?:\d+\.?\d*|\.\d+)%?|[A-Z][A-Z0-9._]*(?=\()|\bTRUE\b|\bFALSE\b|<=|>=|<>|[-+*\/^(),<>=]/gi) || []; let i = 0;
   const cn = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26) } return s }, cc = s => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0),
-    ref = s => { const [a, b] = s.replace(/\$/g, '').split(':'), p = x => [cc(x.match(/[A-Z]+/)[0]), +x.match(/\d+/)[0]], A1 = p(a), B1 = b ? p(b) : A1, o = []; for (let r = A1[1]; r <= B1[1]; r++)for (let c = A1[0]; c <= B1[0]; c++)o.push(get(cn(c) + r)); return o };
+    ref = s => { const [a, b] = s.replace(/\$/g, '').toUpperCase().split(':'), p = x => [cc(x.match(/[A-Z]+/)[0]), +x.match(/\d+/)[0]], A1 = p(a), B1 = b ? p(b) : A1, o = []; for (let r = A1[1]; r <= B1[1]; r++)for (let c = A1[0]; c <= B1[0]; c++)o.push(get(cn(c) + r)); return o };
   let E, A, M, P, U, V;
   E = () => { const a = A(), o = T[i]; if (['<', '<=', '>', '>=', '=', '<>'].includes(o)) { i++; const b = A(); return o == '<' ? a < b : o == '<=' ? a <= b : o == '>' ? a > b : o == '>=' ? a >= b : o == '=' ? a == b : a != b } return a };
-  A = () => { let a = M(); while (T[i] == '+' || T[i] == '-') { const o = T[i++], b = M(); a = o == '+' ? a + b : a - b } return a };
-  M = () => { let a = P(); while (T[i] == '*' || T[i] == '/') { const o = T[i++], b = P(); a = o == '*' ? a * b : (b ? a / b : 0) } return a };
-  P = () => { let a = U(); while (T[i] == '^') { i++; a = Math.pow(a, U()) } return a };
-  U = () => T[i] == '-' ? (i++, -U()) : T[i] == '+' ? (i++, U()) : V();
+  A = () => { let a = M(); while (T[i] == '+' || T[i] == '-') { const o = T[i++], b = M(); a = o == '+' ? (+a || 0) + (+b || 0) : (+a || 0) - (+b || 0) } return a };
+  M = () => { let a = P(); while (T[i] == '*' || T[i] == '/') { const o = T[i++], b = P(); a = o == '*' ? (+a || 0) * (+b || 0) : ((+b || 0) ? (+a || 0) / (+b || 0) : 0) } return a };
+  P = () => { let a = U(); while (T[i] == '^') { i++; a = Math.pow(+a || 0, +U() || 0) } return a };
+  U = () => T[i] == '-' ? (i++, -(+U() || 0)) : T[i] == '+' ? (i++, +(+U() || 0)) : V();
   V = () => {
     const t = T[i++]; if (!t) return 0; if (t == '(') { const v = E(); if (T[i] == ')') i++; return v }
+    if (t.startsWith('"')) return t.slice(1, -1);
+    if (/^(?:TRUE|FALSE)$/i.test(t)) return t.toUpperCase() === 'TRUE';
     if (/^\d|^\./.test(t)) return t.endsWith('%') ? parseFloat(t) / 100 : parseFloat(t);
-    if (/^[A-Z]+$/.test(t)) {
-      if (T[i] == '(') i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()) } while (T[i] == ',') } if (T[i] == ')') i++; const n = t, fl = args.flat().map(x => +x || 0);
+    if (T[i] == '(' && /^[A-Z][A-Z0-9._]*$/i.test(t)) {
+      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()) } while (T[i] == ',') } if (T[i] == ')') i++; const n = t.toUpperCase(), fl = args.flat().map(x => +x || 0);
       if (n == 'SUM') return fl.reduce((s, x) => s + x, 0);
       if (n == 'AVERAGE') return fl.length ? fl.reduce((s, x) => s + x, 0) / fl.length : 0;
       if (n == 'MAX') return fl.length ? Math.max(...fl) : 0;
       if (n == 'MIN') return fl.length ? Math.min(...fl) : 0;
       if (n == 'IF') return args[0] ? args[1] : (args[2] ?? 0);
-      if (n == 'IFERROR') return Number.isFinite(args[0]) ? args[0] : (args[1] ?? 0);
-      if (n == 'ABS') return Math.abs(args[0] || 0);
-      if (n == 'ROUND') { const f10 = Math.pow(10, args[1] || 0); return Math.round((args[0] || 0) * f10) / f10 }
-      if (n == 'ROUNDUP') { const f10 = Math.pow(10, args[1] || 0); return Math.ceil((args[0] || 0) * f10) / f10 }
-      if (n == 'ROUNDDOWN') { const f10 = Math.pow(10, args[1] || 0); return Math.floor((args[0] || 0) * f10) / f10 }
+      if (n == 'IFS') { for (let j = 0; j < args.length - 1; j += 2) if (args[j]) return args[j + 1]; return 0 }
+      if (n == 'AND') return args.flat().every(Boolean);
+      if (n == 'OR') return args.flat().some(Boolean);
+      if (n == 'NOT') return !args[0];
+      if (n == 'XOR') return args.flat().filter(Boolean).length % 2 === 1;
+      if (n == 'IFERROR') return Number.isFinite(+args[0]) && args[0] !== '' ? args[0] : (args[1] ?? 0);
+      if (n == 'ABS') return Math.abs(+args[0] || 0);
+      if (n == 'INT') return Math.floor(+args[0] || 0);
+      if (n == 'TRUNC') return Math.trunc(+args[0] || 0);
+      if (n == 'SIGN') return Math.sign(+args[0] || 0);
+      if (n == 'ROUND') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.round(Math.abs(v) * f10) / f10 }
+      if (n == 'ROUNDUP') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.ceil(Math.abs(v) * f10) / f10 }
+      if (n == 'ROUNDDOWN') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.floor(Math.abs(v) * f10) / f10 }
+      if (n == 'FLOOR' || n == 'FLOOR.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.floor(v / s) * s : 0 }
+      if (n == 'CEILING' || n == 'CEILING.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.ceil(v / s) * s : 0 }
+      if (n == 'MOD') { const a = +args[0] || 0, b = +args[1] || 0; return b ? a - b * Math.floor(a / b) : 0 }
+      if (n == 'POWER') return Math.pow(+args[0] || 0, +args[1] || 0);
+      if (n == 'SQRT') return Math.sqrt(Math.max(0, +args[0] || 0));
+      if (n == 'SUMPRODUCT') { const arrs = args.map(a => Array.isArray(a) ? a : [a]), len = arrs[0] ? arrs[0].length : 0; let s = 0; for (let k = 0; k < len; k++) s += arrs.reduce((p, a) => p * (+a[k] || 0), 1); return s }
+      if (n == 'COUNT') return args.flat().filter(x => typeof x === 'number' && Number.isFinite(x)).length;
+      if (n == 'COUNTA') return args.flat().filter(x => x !== '' && x !== null && x !== undefined).length;
+      if (n == 'ISBLANK') return args[0] === '' || args[0] === null || args[0] === undefined;
+      if (n == 'ISNUMBER') return typeof args[0] === 'number' && Number.isFinite(args[0]);
       return 0
     }
-    return t.includes(':') ? ref(t) : get(t.replace(/\$/g, ''))
+    return t.includes(':') ? ref(t) : get(t.replace(/\$/g, '').toUpperCase())
   };
   return E();
 }
@@ -2711,9 +2731,35 @@ function extractExtra(wb) {
     if (r && r[0] && typeof r[1] == 'number') bud[String(r[0]).trim()] = r[1];
   });
   const ws = wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]];
-  if (ws) for (let r = 35; r <= 95; r++)for (const l of 'KLMNOPQR') {
-    const x = ws[l + r];
-    if (x) sal[l + r] = { v: x.v, f: x.f };
+  if (ws) {
+    for (let r = 35; r <= 95; r++) for (const l of 'KLMNOPQR') {
+      const x = ws[l + r];
+      if (x) sal[l + r] = { v: x.v, f: x.f };
+    }
+    const colN = s => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0);
+    const colS = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26) } return s };
+    const queue = Object.keys(sal), seen = new Set(queue);
+    while (queue.length) {
+      const k = queue.shift(), cell = sal[k];
+      if (!cell || !cell.f) continue;
+      const refs = String(cell.f).match(/(?:(?:'[^']*'|[A-Za-z0-9_.\u0590-\u05FF]+)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?/gi) || [];
+      for (const rf of refs) {
+        if (rf.includes('!')) continue;
+        const [p1, p2] = rf.replace(/\$/g, '').toUpperCase().split(':');
+        const m1 = p1.match(/^([A-Z]+)(\d+)$/), m2 = p2 ? p2.match(/^([A-Z]+)(\d+)$/) : m1;
+        if (!m1 || !m2) continue;
+        const c1 = colN(m1[1]), r1 = +m1[2], c2 = colN(m2[1]), r2 = +m2[2];
+        if (c2 < c1 || r2 < r1 || (c2 - c1 + 1) * (r2 - r1 + 1) > 500) continue;
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
+          const addr = colS(c) + r;
+          if (!seen.has(addr)) {
+            seen.add(addr);
+            const x = ws[addr];
+            if (x) { sal[addr] = { v: x.v, f: x.f }; queue.push(addr); }
+          }
+        }
+      }
+    }
   }
   return { bud, sal };
 }
@@ -2750,27 +2796,62 @@ function loadSalLocal() {
   salPendingPush = ls(SAL_DIRTY_PUSH_KEY) === '1';
 }
 
-function salCalc(ov) { const C = S.sal || {}, m = {}, vis = new Set(), get = a => { if (a in ov) return ov[a]; if (a in m) return m[a]; if (vis.has(a)) return 0; const c = C[a]; if (!c) return 0; vis.add(a); m[a] = c.f ? fev(c.f, get) : (typeof c.v == 'number' ? c.v : 0); vis.delete(a); return m[a] }; return get }
+function salCalc(ov) {
+  const C = S.sal || {}, m = {}, vis = new Set(),
+    get = a => {
+      if (a in ov) return ov[a];
+      if (a in m) return m[a];
+      if (vis.has(a)) return 0;
+      const c = C[a];
+      if (!c) return 0;
+      vis.add(a);
+      const res = c.f ? fev(c.f, get) : (typeof c.v == 'number' ? c.v : 0);
+      m[a] = typeof res === 'number' && Number.isFinite(res) ? res : (typeof res === 'boolean' ? +res : 0);
+      vis.delete(a);
+      return m[a];
+    };
+  return get;
+}
 
 function salMap() {
   const C = S.sal; if (!C) return null;
-  const f = t => Object.keys(C).find(a => String(C[a].v || '').includes(t)),
-    a1 = f('משמרת בוקר'), aw = f('שכר לשעה'), a2 = f('הסכמי שכר'), a3 = f('ברוטו');
+  const L = 'KLMNOPQR';
+  const keys = Object.keys(C).filter(a => /^[K-R]\d+$/.test(a) && +a.slice(1) >= 35 && +a.slice(1) <= 95)
+    .sort((a, b) => (+a.slice(1) - +b.slice(1)) || (L.indexOf(a[0]) - L.indexOf(b[0])));
+  const f = (t, minR = 0) => keys.find(a => +a.slice(1) >= minR && String(C[a].v || '').includes(t)),
+    a1 = f('משמרת בוקר'), aw = f('שכר לשעה'), a2 = f('הסכמי שכר', a1 ? +a1.slice(1) + 1 : 0), a3 = f('ברוטו', a2 ? +a2.slice(1) + 1 : 0);
   if (!a1 || !aw || !a2 || !a3) return null;
   const r1 = +a1.slice(1), r2 = +a2.slice(1), r3 = +a3.slice(1),
-    L = 'KLMNOPQR',
-    wa = L.slice(L.indexOf(aw[0]) + 1).split('').map(c => c + aw.slice(1)).find(a => C[a] && typeof C[a].v == 'number'),
+    wa = L.slice(L.indexOf(aw[0]) + 1).split('').map(c => c + aw.slice(1)).find(a => C[a] && (typeof C[a].v == 'number' || C[a].f)),
     nm = (c, r) => String(C[c + r] && C[c + r].v || '').trim();
   if (!wa) return null;
+  const i1Start = L.indexOf(a1[0]),
+    totCol1 = L.slice(i1Start + 1).split('').find(c => /סה["״]?כ/.test(nm(c, r1))) || '',
+    shCols = totCol1 ? L.slice(i1Start, L.indexOf(totCol1)) : L.slice(i1Start, -1),
+    shMain = shCols.split('').map(c => ({ n: nm(c, r1), cA: c + (r1 + 1), rA: c + (r1 + 2), tA: c + (r1 + 3), grp: 'shift' })).filter(s => s.n),
+    shiftTot = (totCol1 || L[L.indexOf(shCols.slice(-1)) + 1] || 'R') + (r1 + 3);
+  const i2Start = L.indexOf(a2[0]),
+    exCols = i2Start > i1Start ? L.slice(i1Start, i2Start) : '',
+    exItems = exCols.split('').map(c => ({ n: nm(c, r2), cA: c + (r2 + 1), rA: c + (r2 + 2), tA: c + (r2 + 3), grp: 'ex' })).filter(s => s.n),
+    totCol2 = L.slice(i2Start + 1).split('').find(c => /סה["״]?כ/.test(nm(c, r2))) || '',
+    adCols = totCol2 ? L.slice(i2Start, L.indexOf(totCol2)) : L.slice(i2Start, -1),
+    ad = adCols.split('').map(c => ({ n: nm(c, r2), a: c + (r2 + 1) })).filter(x => x.n),
+    addTot = (totCol2 || L[L.indexOf(adCols.slice(-1)) + 1] || 'R') + (r2 + 1);
+  const i3Start = L.indexOf(a3[0]),
+    netCol = L.slice(i3Start + 1).split('').find(c => nm(c, r3).includes('נטו')) || L[L.length - 1],
+    dedCols = L.slice(i3Start + 1, L.indexOf(netCol)),
+    ded = dedCols.split('').map(c => ({ n: nm(c, r3), a: c + (r3 + 1) })).filter(x => x.n);
   return {
     wage: wa,
-    sh: 'KLMNO'.split('').map(c => ({ n: nm(c, r1), cA: c + (r1 + 1), rA: c + (r1 + 2), tA: c + (r1 + 3) })).filter(s => s.n),
-    shiftTot: 'P' + (r1 + 3),
-    ad: 'KLMN'.split('').map(c => ({ n: nm(c, r2), a: c + (r2 + 1) })).filter(x => x.n),
-    addTot: 'O' + (r2 + 1),
-    ded: 'LMNO'.split('').map(c => ({ n: nm(c, r3), a: c + (r3 + 1) })).filter(x => x.n),
-    gross: 'K' + (r3 + 1),
-    net: 'P' + (r3 + 1)
+    sh: [...shMain, ...exItems],
+    mainCount: shMain.length,
+    exCount: exItems.length,
+    shiftTot,
+    ad,
+    addTot,
+    ded,
+    gross: a3[0] + (r3 + 1),
+    net: netCol + (r3 + 1)
   };
 }
 
@@ -2958,12 +3039,18 @@ function sl() {
   const base = salCalc({}), bi = getSalBaseInfo(M, base), w0 = bi.w0;
   ensureSalSv(M, bi);
   const ov = { [M.wage]: +sv.w || w0 }; M.sh.forEach((s, k) => ov[s.cA] = sv.c[k]);
-  const g = salCalc(ov), n = g(M.net), gr = g(M.gross), n0 = base(M.net), diff = n - n0, cnt = sv.c.reduce((a, b) => a + b, 0), mg = M.sh.map((s, k) => salCalc({ ...ov, [s.cA]: sv.c[k] + 1 })(M.net) - n);
-  return [`<div class="sl-float" id="slf" data-up-top><span style="font-size:13px;font-weight:700">נטו חזוי: <b class="pos" style="font-size:15px">${fmt(n)}</b></span>${Math.abs(diff) >= 1 ? `<span class="chip ${diff < 0 ? 'bad' : ''}" style="padding:2px 9px;font-size:11.5px">${diff > 0 ? '+' : ''}${fmt(diff)}</span>` : `<span class="mut" style="font-size:11.5px">${cnt} משמרות</span>`}</div>`,
+  const g = salCalc(ov), n = g(M.net), gr = g(M.gross), n0 = base(M.net), diff = n - n0,
+    mainSh = M.sh.slice(0, M.mainCount), exSh = M.sh.slice(M.mainCount),
+    cnt = sv.c.slice(0, M.mainCount).reduce((a, b) => a + b, 0),
+    exCnt = sv.c.slice(M.mainCount).reduce((a, b) => a + b, 0),
+    exTot = exSh.reduce((sum, s) => sum + g(s.tA), 0),
+    mg = M.sh.map((s, k) => salCalc({ ...ov, [s.cA]: sv.c[k] + 1 })(M.net) - n);
+  const shRow = (s, k) => `<div class="row" style="align-items:center;padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(s.n)}</b><div class="mut">${fmt(g(s.rA))} ${s.n.includes('כוננות') ? 'לכוננות' : 'למשמרת'} · נטו נוסף ${fmt(mg[k])}</div></div><div class="stp"><button class="chip2" data-sc="${k}:-1">−</button><b>${sv.c[k]}</b><button class="chip2" data-sc="${k}:1">+</button></div><b style="min-width:72px;text-align:end">${fmt(g(s.tA))}</b></div>`;
+  return [`<div class="sl-float" id="slf" data-up-top><span style="font-size:13px;font-weight:700">נטו חזוי: <b class="pos" style="font-size:15px">${fmt(n)}</b></span>${Math.abs(diff) >= 1 ? `<span class="chip ${diff < 0 ? 'bad' : ''}" style="padding:2px 9px;font-size:11.5px">${diff > 0 ? '+' : ''}${fmt(diff)}</span>` : `<span class="mut" style="font-size:11.5px">${cnt} משמרות${exCnt ? ` · ${exCnt} כוננויות` : ''}</span>`}</div>`,
   `<div class="card hg pw-sal-hero"><div class="lb">מחשבון שכר וסימולטור משמרות</div><div class="lb">שכר נטו חזוי</div><div class="big">${fmt(n)}</div><span class="chip">${fmt(gr)} ברוטו</span><div class="row s" style="margin-top:10px"><span class="lb">בקובץ האקסל כרגע</span><b>${fmt(n0)}</b></div></div>`,
-  `<div class="card"><h2>משמרות החודש</h2><span class="lb">נשמר אוטומטית גם באופליין ומגובה ברקע · לא משנה את האקסל</span>${M.sh.map((s, k) => `<div class="row" style="align-items:center;padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(s.n)}</b><div class="mut">${fmt(g(s.rA))} למשמרת · נטו נוסף ${fmt(mg[k])}</div></div><div class="stp"><button class="chip2" data-sc="${k}:-1">−</button><b>${sv.c[k]}</b><button class="chip2" data-sc="${k}:1">+</button></div><b style="min-width:72px;text-align:end">${fmt(g(s.tA))}</b></div>`).join('')}
+  `<div class="card"><h2>משמרות החודש</h2><span class="lb">נשמר אוטומטית גם באופליין ומגובה ברקע · לא משנה את האקסל</span>${mainSh.map((s, k) => shRow(s, k)).join('')}${exSh.length ? `<div class="lb" style="margin-top:12px;margin-bottom:4px">כוננויות ושבת לילה</div>${exSh.map((s, j) => shRow(s, M.mainCount + j)).join('')}` : ''}
   <div class="row" style="align-items:center;margin-top:8px"><span class="lb">שכר לשעה</span><input type="number" step="0.01" data-sw value="${ov[M.wage]}"></div><button class="chip2" data-sreset style="margin-top:8px">אפס לערכי האקסל</button></div>`,
-  `<div class="card"><h2>פירוט</h2><div class="row s"><span>משמרות (${cnt})</span><b>${fmt(g(M.shiftTot))}</b></div>${M.ad.map(x => `<div class="row s mut"><span>${esc(x.n)}</span><span>${fmt(g(x.a))}</span></div>`).join('')}<div class="row s"><span>סה״כ הוספות</span><b>${fmt(g(M.addTot))}</b></div><div class="row" style="border-top:1px solid var(--line)"><b>ברוטו</b><b>${fmt(gr)}</b></div>${M.ded.map(x => `<div class="row s"><span>${esc(x.n)}</span><b class="neg">${fmt(g(x.a))}</b></div>`).join('')}<div class="row" style="border-top:1px solid var(--line)"><b>שכר נטו</b><b class="pos">${fmt(n)}</b></div></div>`,
+  `<div class="card"><h2>פירוט</h2><div class="row s"><span>משמרות (${cnt})</span><b>${fmt(g(M.shiftTot))}</b></div>${exSh.length ? `${exSh.map((x, j) => `<div class="row s mut"><span>${esc(x.n)} (${sv.c[M.mainCount + j]})</span><span>${fmt(g(x.tA))}</span></div>`).join('')}<div class="row s"><span>סה״כ כוננויות ושבת לילה (${exCnt})</span><b>${fmt(exTot)}</b></div>` : ''}${M.ad.map(x => `<div class="row s mut"><span>${esc(x.n)}</span><span>${fmt(g(x.a))}</span></div>`).join('')}<div class="row s"><span>סה״כ הוספות</span><b>${fmt(g(M.addTot))}</b></div><div class="row" style="border-top:1px solid var(--line)"><b>ברוטו</b><b>${fmt(gr)}</b></div>${M.ded.map(x => `<div class="row s"><span>${esc(x.n)}</span><b class="neg">${fmt(g(x.a))}</b></div>`).join('')}<div class="row" style="border-top:1px solid var(--line)"><b>שכר נטו</b><b class="pos">${fmt(n)}</b></div></div>`,
   `<div class="card"><h2>תובנות</h2><div class="row s"><span class="lb">ניכויים מהברוטו</span><b>${gr ? ((1 - n / gr) * 100).toFixed(1) : 0}%</b></div><div class="row s"><span class="lb">נטו ממוצע למשמרת</span><b>${cnt ? fmt(n / cnt) : '—'}</b></div></div>`].join('');
 }
 
