@@ -1238,8 +1238,12 @@ function smartAlerts() {
   </div>`;
 }
 
-function globalSearchModal() {
-  if (!S.gsOpen) return '';
+function clearGsTimer() {
+  clearTimeout(window._gsDebTimer);
+  window._gsDebTimer = 0;
+}
+
+function globalSearchResultsHtml() {
   const q = String(S.gsQ || '').trim().toLowerCase();
   const resExp = q ? S.exp.filter(e => (e.t + ' ' + e.c).toLowerCase().includes(q)).slice(0, 6) : [];
   const resInv = q ? [...S.inv, ...S.pen].filter(r => String(r['שם'] || '').toLowerCase().includes(q)).slice(0, 5) : [];
@@ -1247,6 +1251,24 @@ function globalSearchModal() {
   const resDoc = q ? S.docs.filter(d => (String(d['שם'] || '') + ' ' + String(d['קטגוריה'] || '')).toLowerCase().includes(q)).slice(0, 5) : [];
   const resGl = q ? (window._getGoals ? window._getGoals() : []).filter(g => (String(g.title || '') + ' ' + String(g.notes || '')).toLowerCase().includes(q)).slice(0, 5) : [];
   const total = resExp.length + resInv.length + resWr.length + resDoc.length + resGl.length;
+
+  return `${!q ? `<p class="mut" style="text-align:center;margin:16px 0">הקלד מילת חיפוש לחיפוש בכל הנתונים באפליקציה.</p>` : ''}
+      ${q && !total ? `<p class="mut" style="text-align:center;margin:16px 0">לא נמצאו תוצאות עבור "${esc(S.gsQ)}".</p>` : ''}
+      ${resWr.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">אחריות וקבלות (${resWr.length})</div>${resWr.map(w => `<div class="gs-item" data-gs-wr="${esc(w.id)}"><span>🧾 <b>${esc(w.name)}</b> <small class="mut">${esc(w.store || w.category)}</small></span><b>${Number(w.price) > 0 ? fmt(w.price) : ''}</b></div>`).join('')}</div>` : ''}
+      ${resExp.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">הוצאות (${resExp.length})</div>${resExp.map(e => `<div class="gs-item" data-gs-ym="${e.ym}"><span>${ico(e.c)} <b>${esc(e.t)}</b> <small class="mut">${ymLb(e.ym)}</small></span><b>${fmt(e.a)}</b></div>`).join('')}</div>` : ''}
+      ${resInv.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">השקעות ופנסיה (${resInv.length})</div>${resInv.map(r => `<div class="gs-item" data-gs-tab="inv"><span>📈 <b>${esc(r['שם'])}</b></span><b>${fmt(r['שווי ₪'])}</b></div>`).join('')}</div>` : ''}
+      ${resDoc.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">מסמכים (${resDoc.length})</div>${resDoc.map(d => `<div class="gs-item" data-gs-sub="dc"><span>📁 <b>${esc(d['שם'])}</b></span><small class="mut">${esc(d['קטגוריה'] || '')}</small></div>`).join('')}</div>` : ''}
+      ${resGl.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">יעדים ורכישות (${resGl.length})</div>${resGl.map(g => `<div class="gs-item" data-gs-gl="${esc(g.id)}"><span>${g.type === 'do' ? '✨' : '🛍️'} <b>${esc(g.title)}</b> <small class="mut">עדיפות ${g.priority}/10${g.done ? ' · הושג' : ''}</small></span><b>${Number(g.cost) > 0 ? fmt(g.cost) : ''}</b></div>`).join('')}</div>` : ''}`;
+}
+
+function renderGlobalSearchResults() {
+  const box = document.getElementById('gs-results');
+  if (box) box.innerHTML = globalSearchResultsHtml();
+  else if (S.gsOpen) draw(true);
+}
+
+function globalSearchModal() {
+  if (!S.gsOpen) return '';
 
   return `<div class="ms-back" data-gs-close>
     <div class="ms-sheet" style="max-height:86vh">
@@ -1256,13 +1278,7 @@ function globalSearchModal() {
         <button type="button" class="chip2" data-gs-close style="padding:4px 10px;font-size:12px">✕</button>
       </div>
       <input id="gs-input" class="wf-inp" type="search" placeholder="חפש הוצאה, מניה, קבלה, אחריות או מסמך..." value="${esc(S.gsQ || '')}">
-      ${!q ? `<p class="mut" style="text-align:center;margin:16px 0">הקלד מילת חיפוש לחיפוש מיידי בכל הנתונים באפליקציה.</p>` : ''}
-      ${q && !total ? `<p class="mut" style="text-align:center;margin:16px 0">לא נמצאו תוצאות עבור "${esc(S.gsQ)}".</p>` : ''}
-      ${resWr.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">אחריות וקבלות (${resWr.length})</div>${resWr.map(w => `<div class="gs-item" data-gs-wr="${esc(w.id)}"><span>🧾 <b>${esc(w.name)}</b> <small class="mut">${esc(w.store || w.category)}</small></span><b>${Number(w.price) > 0 ? fmt(w.price) : ''}</b></div>`).join('')}</div>` : ''}
-      ${resExp.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">הוצאות (${resExp.length})</div>${resExp.map(e => `<div class="gs-item" data-gs-ym="${e.ym}"><span>${ico(e.c)} <b>${esc(e.t)}</b> <small class="mut">${ymLb(e.ym)}</small></span><b>${fmt(e.a)}</b></div>`).join('')}</div>` : ''}
-      ${resInv.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">השקעות ופנסיה (${resInv.length})</div>${resInv.map(r => `<div class="gs-item" data-gs-tab="inv"><span>📈 <b>${esc(r['שם'])}</b></span><b>${fmt(r['שווי ₪'])}</b></div>`).join('')}</div>` : ''}
-      ${resDoc.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">מסמכים (${resDoc.length})</div>${resDoc.map(d => `<div class="gs-item" data-gs-sub="dc"><span>📁 <b>${esc(d['שם'])}</b></span><small class="mut">${esc(d['קטגוריה'] || '')}</small></div>`).join('')}</div>` : ''}
-      ${resGl.length ? `<div class="gs-res-grp"><div class="gs-res-hdr">יעדים ורכישות (${resGl.length})</div>${resGl.map(g => `<div class="gs-item" data-gs-gl="${esc(g.id)}"><span>${g.type === 'do' ? '✨' : '🛍️'} <b>${esc(g.title)}</b> <small class="mut">עדיפות ${g.priority}/10${g.done ? ' · הושג' : ''}</small></span><b>${Number(g.cost) > 0 ? fmt(g.cost) : ''}</b></div>`).join('')}</div>` : ''}
+      <div id="gs-results">${globalSearchResultsHtml()}</div>
     </div>
   </div>`;
 }
@@ -2367,14 +2383,11 @@ document.addEventListener('input', e => {
   }
   if (e.target.id === 'gs-input') {
     S.gsQ = e.target.value;
-    clearTimeout(window._gsDebTimer);
+    clearGsTimer();
     window._gsDebTimer = setTimeout(() => {
-      const cur = document.getElementById('gs-input');
-      const pos = cur ? cur.selectionStart : null;
-      draw(true);
-      const inp = document.getElementById('gs-input');
-      if (inp) { inp.focus(); if (pos !== null) try { inp.setSelectionRange(pos, pos) } catch (err) { } }
-    }, 450);
+      window._gsDebTimer = 0;
+      renderGlobalSearchResults();
+    }, 750);
     return;
   }
   if (e.target.dataset.fsl !== undefined && S.fire) {
@@ -3370,29 +3383,36 @@ document.addEventListener('click', async e => {
   if (!b) { if (!token && ls('rt') && navigator.onLine !== false) refresh().then(ok => ok && load()); return }
   if (b.classList.contains('ms-back') && e.target !== b) return;
   if ('gsOpen' in b.dataset) {
+    clearGsTimer();
     vib(6); S.gsOpen = true; S.gsQ = ''; draw(true);
     setTimeout(() => { const el = document.getElementById('gs-input'); el && el.focus() }, 50);
     return;
   }
   if ('gsClose' in b.dataset) {
+    clearGsTimer();
     vib(6); S.gsOpen = false; draw(true); return;
   }
   if (b.dataset.gsWr) {
+    clearGsTimer();
     vib(8); S.gsOpen = false; S.tab = 'more'; S.sub = 'wr'; S.wViewId = b.dataset.gsWr; draw(); scrollTo(0, 0); return;
   }
   if (b.dataset.gsGl) {
+    clearGsTimer();
     vib(8); S.gsOpen = false; S.tab = 'more'; S.sub = 'gl';
     const item = (window._getGoals ? window._getGoals() : []).find(x => x.id === b.dataset.gsGl);
     if (item) { S.glFilter = item.done ? 'done' : 'all'; S.glPendingCover = null; S.glSaving = false; S.glForm = { ...item, coverId: item.coverId || '', coverLink: item.coverLink || '' }; S.glErr = ''; }
     draw(); scrollTo(0, 0); return;
   }
   if (b.dataset.gsYm) {
+    clearGsTimer();
     vib(8); S.gsOpen = false; S.tab = 'home'; S.sub = ''; S.ym = +b.dataset.gsYm; draw(); scrollTo(0, 0); return;
   }
   if (b.dataset.gsTab) {
+    clearGsTimer();
     vib(8); S.gsOpen = false; S.tab = b.dataset.gsTab; S.sub = ''; draw(); scrollTo(0, 0); return;
   }
   if (b.dataset.gsSub) {
+    clearGsTimer();
     vib(8); S.gsOpen = false; S.tab = 'more'; S.sub = b.dataset.gsSub; draw(); scrollTo(0, 0);
     if ((S.sub === 'dc' || S.sub === 'wr') && token && (!S.files || S.files === 'err')) loadFiles();
     return;
@@ -3883,8 +3903,15 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target && e.target.id === 'gs-input') {
+    e.preventDefault();
+    clearGsTimer();
+    S.gsQ = e.target.value;
+    renderGlobalSearchResults();
+    return;
+  }
   if (e.key !== 'Escape') return;
-  if (S.gsOpen) { S.gsOpen = false; draw(true); return }
+  if (S.gsOpen) { clearGsTimer(); S.gsOpen = false; draw(true); return }
   if (S.mPick) { S.mPick = false; draw(true); return }
   if (S.wForm) { if (S.wSaving) return; S.wForm = null; S.wPendingCover = null; S.wPendingFiles = []; S.wErr = ''; draw(true); return }
   if (S.wViewId) { S.wViewId = ''; draw(true); return }
