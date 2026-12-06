@@ -3212,15 +3212,23 @@ function ins0() {
   ${miss ? `<p class="mut" style="margin:10px 4px">ל-${miss} תשלומים עתידיים עדיין אין פרמיה בפוליסה.</p>` : ''}
   <div class="card"><h2>פרמיה חודשית לפי שנת ביטוח</h2>${I.pr.filter(x => x && x[0]).map(x => { const m = ((+x[6] || 0) + (+x[7] || 0)) / 12, cur = x[0] == yi + 1; return `<div class="row s" style="${cur ? 'font-weight:700' : 'color:var(--mut)'}"><span>שנה ${esc(x[0])}${cur ? ' (נוכחית)' : ''}</span><span>${m ? fmt(m) : 'טרם פורסם'}</span></div>` }).join('')}</div>`;
 }
+function cpUrlOf(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^www\./i.test(s)) return 'https://' + s;
+  return '';
+}
 function cp() {
   if (!S.cp.length) return `<div class="card pw-empty-card"><p class="mut">${S.exp.length ? 'לא נמצאו קופונים בקובץ ההוצאות.' : ''}הקופונים זמינים אחרי סנכרון עם הדרייב.</p></div>`;
   const activeIdx = (S.cpIdx !== null && S.cpIdx !== undefined && S.cp[S.cpIdx]) ? S.cpIdx : null;
   const cur = activeIdx !== null ? S.cp[activeIdx] : null;
+  const curCode = cur ? String(cur.c || '').trim() : '', curUrl = cpUrlOf(curCode);
   const ordEd = !!S.cpOrderEdit;
   const ordered = getOrderedCoupons(S.cp);
 
   const modal = cur ? `<div class="ms-back" data-cp-close>
-    <div class="ms-sheet" style="max-width:440px" onclick="event.stopPropagation()">
+    <div class="ms-sheet" style="max-width:440px">
       <div class="ms-grab"></div>
       <div class="row" style="padding:0 0 8px">
         <h2 style="margin:0">🎟️ ${esc(cur.n)}</h2>
@@ -3229,11 +3237,11 @@ function cp() {
       <div class="card hg" style="padding:14px;margin:6px 0 12px">
         <div class="lb">יתרה זמינה בקופון</div>
         <div class="big" style="font-size:28px">${fmt(cur.a)}</div>
-        ${cur.c ? `<div class="mut" style="margin-top:6px;word-break:break-all;font-size:12.5px">קוד / קישור: <b>${esc(cur.c)}</b></div>` : ''}
+        ${curCode ? `<div class="mut" style="margin-top:6px;word-break:break-all;font-size:12.5px">קוד / קישור: <b>${esc(curCode)}</b></div>` : ''}
       </div>
 
       <div style="display:flex;gap:8px;margin-bottom:12px">
-        ${cur.c ? `<button type="button" class="pr" data-c="${activeIdx}" style="flex:1;background:var(--b);color:#fff;padding:11px">${cur.c.startsWith('http') ? 'פתח קישור למימוש ↗' : 'העתק קוד קופון 📋'}</button>` : ''}
+        ${curCode ? `<button type="button" class="pr" data-c="${activeIdx}" style="flex:1;background:var(--b);color:#fff;padding:11px">${curUrl ? 'פתח קישור למימוש ↗' : 'העתק קוד קופון 📋'}</button>` : ''}
         <button type="button" class="pr" data-cp-redeem-all="${activeIdx}" style="flex:1;background:var(--g);color:#fff;padding:11px">נוצל במלואו ✓</button>
       </div>
 
@@ -3275,14 +3283,15 @@ function cp() {
     </div>
   </div>
   <div class="cp-grid ${ordEd ? 'ord-mode' : ''}">${ordered.map(({ c, origIdx }, idx) => {
-    const codeBadge = c.c ? (c.c.startsWith('http') ? '🔗 קישור למימוש' : `🔑 ${esc(c.c)}`) : 'ללא קוד';
+    const codeStr = String(c.c || '').trim(), codeUrl = cpUrlOf(codeStr);
+    const codeBadge = codeStr ? (codeUrl ? '🔗 קישור למימוש' : `🔑 ${esc(codeStr)}`) : 'ללא קוד';
     const actionBtn = ordEd
-      ? `<div class="ord-card-ctrls" onclick="event.stopPropagation()">
+      ? `<div class="ord-card-ctrls">
           <span class="ord-pos-badge">#${idx + 1}</span>
           <button type="button" class="med-btn" data-cp-mv="${idx}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="הזז למעלה">▲</button>
           <button type="button" class="med-btn" data-cp-mv="${idx}:1" ${idx === ordered.length - 1 ? 'disabled' : ''} aria-label="הזז למטה">▼</button>
         </div>`
-      : `<button type="button" class="pr cp-act-btn" data-c="${origIdx}" onclick="event.stopPropagation()">${c.c && c.c.startsWith('http') ? 'פתח' : 'העתק קוד'}</button>`;
+      : (codeStr ? `<button type="button" class="pr cp-act-btn" data-c="${origIdx}">${codeUrl ? 'פתח' : 'העתק קוד'}</button>` : '');
 
     return `<div class="cp pw-cp-item ${ordEd ? 'ord-card' : ''}" ${ordEd ? '' : `data-cp-open="${origIdx}" role="button" tabindex="0"`}>
       <div class="cp-top-row">
@@ -3980,12 +3989,26 @@ document.addEventListener('click', async e => {
     }
     return;
   }
-  if (b.dataset.c) {
+  if (b.dataset.c !== undefined) {
     vib(10); const c = S.cp[+b.dataset.c];
-    if (c && c.c.startsWith('http')) open(c.c, '_blank', 'noopener');
-    else if (c && navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(c.c).then(() => { b.textContent = 'הועתק ✓'; b.classList.add('ok'); showToast('קוד הקופון הועתק ללוח ✓') }).catch(() => {});
+    const code = String(c && c.c || '').trim(), url = cpUrlOf(code);
+    if (url) { open(url, '_blank', 'noopener'); return; }
+    if (code) {
+      const onCopied = () => { b.textContent = 'הועתק ✓'; b.classList.add('ok'); showToast('קוד הקופון הועתק ללוח ✓') };
+      const copyFallback = () => {
+        const ta = document.createElement('textarea');
+        ta.value = code; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { if (document.execCommand('copy')) onCopied(); } catch (err) { }
+        ta.remove();
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(onCopied).catch(copyFallback);
+      } else {
+        copyFallback();
+      }
     }
+    return;
   }
 });
 
