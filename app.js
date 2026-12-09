@@ -221,6 +221,8 @@ function initXlsxWorker() {
       'const num=' + num.toString() + ';',
       parseLocalDate.toString(),
       toExcelDate.toString(),
+      toMonthYm.toString(),
+      fev.toString(),
       extractExtra.toString(),
       parseExpWb.toString(),
       parseInvWb.toString(),
@@ -279,11 +281,95 @@ function toExcelDate(v) {
   }
   return null;
 }
+function toMonthYm(v) {
+  if (v === null || v === undefined || v === '') return 0;
+  if (v instanceof Date) return isNaN(+v) ? 0 : ymOf(v);
+  if (typeof v === 'number') {
+    if (v > 20000 && v < 100000) {
+      const d = new Date(Math.round((v - 25569) * 864e5));
+      return isNaN(+d) ? 0 : ymOf(d);
+    }
+    const iv = Math.floor(v);
+    if (iv >= 190001 && iv <= 210012 && (iv % 100 >= 1 && iv % 100 <= 12)) return iv;
+    return 0;
+  }
+  const s = String(v).trim();
+  if (!s) return 0;
+  let m = s.match(/^(\d{4})[-./](\d{1,2})(?:[-./]\d{1,2})?$/);
+  if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[1] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/);
+  if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[3] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{4})$/);
+  if (m) { const mo = +m[1]; if (mo >= 1 && mo <= 12) return +m[2] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{2})$/);
+  if (m) { const mo = +m[1]; if (mo >= 1 && mo <= 12) return (2000 + +m[2]) * 100 + mo; }
+  const heMonths = [
+    [/ינואר|ינו/, 1], [/פברואר|פבר/, 2], [/מרץ|מרס/, 3], [/אפריל|אפר/, 4],
+    [/מאי/, 5], [/יוני|יונ/, 6], [/יולי|יול/, 7], [/אוגוסט|אוג/, 8],
+    [/ספטמבר|ספט/, 9], [/אוקטובר|אוק/, 10], [/נובמבר|נוב/, 11], [/דצמבר|דצמ/, 12]
+  ];
+  const hm = heMonths.find(([rx]) => rx.test(s));
+  if (hm) {
+    const ym = s.match(/\b(20\d{2})\b/) || s.match(/\b(\d{2})\b/);
+    if (ym) return (+ym[1] < 100 ? 2000 + +ym[1] : +ym[1]) * 100 + hm[1];
+  }
+  const d = toExcelDate(s);
+  return d ? ymOf(d) : 0;
+}
 function parseExpWb(wb) {
-  const rows = XLSX.utils.sheet_to_json(wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
-  const exp = [], mon = [], cp = [];
+  const ws = wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+  const exp = [], cp = [], monMap = {};
   const gi = (rows[0] || []).findIndex(c => String(c || '').includes('גיפט')), cj = gi >= 0 ? gi : 23;
-  rows.slice(1).forEach(x => {
+  let incCol = -1, dtCol = -1, amtCol = -1;
+  for (let hr = 0; hr < Math.min(3, rows.length); hr++) {
+    const r = rows[hr] || [];
+    for (let c = 6; c < Math.min(r.length, cj); c++) {
+      const txt = String(r[c] || '').trim();
+      if (!txt) continue;
+      if (incCol < 0 && /הכנס|משכור/.test(txt) && !/ממוצע|יעד/.test(txt)) incCol = c;
+      else if (dtCol < 0 && /חודש|תאריך/.test(txt)) dtCol = c;
+      else if (amtCol < 0 && /הוצא/.test(txt) && !/ממוצע|יעד/.test(txt)) amtCol = c;
+    }
+  }
+  if (incCol < 0) incCol = 13;
+  if (dtCol < 0 || dtCol >= incCol) dtCol = 9;
+  if (amtCol < 0 || amtCol === dtCol || amtCol === incCol) amtCol = dtCol === 9 ? 11 : dtCol + 2;
+
+  const colS = n => { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const cellCache = {}, vis = new Set();
+  const getWsVal = addr => {
+    if (addr in cellCache) return cellCache[addr];
+    if (vis.has(addr) || !ws) return 0;
+    const c = ws[addr];
+    if (!c) return 0;
+    if (typeof c.v === 'number' && Number.isFinite(c.v)) return (cellCache[addr] = c.v);
+    if (c.f && typeof fev === 'function') {
+      vis.add(addr);
+      const v = fev(c.f, getWsVal);
+      vis.delete(addr);
+      const out = typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'boolean' ? +v : num(v));
+      return (cellCache[addr] = out);
+    }
+    return (cellCache[addr] = num(c.v));
+  };
+  const readNumCell = (row, colIdx, rowNum) => {
+    const raw = row[colIdx];
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (raw !== undefined && raw !== null && raw !== '') {
+      const p = num(raw);
+      if (p) return p;
+    }
+    if (ws) {
+      const addr = colS(colIdx) + rowNum;
+      const c = ws[addr];
+      if (c && c.f) return getWsVal(addr);
+      if (c && c.w) return num(c.w);
+    }
+    return 0;
+  };
+
+  rows.slice(1).forEach((x, idx) => {
     if (!x) return;
     const amt = typeof x[1] === 'number' ? x[1] : num(x[1]);
     const dt = toExcelDate(x[4]);
@@ -293,12 +379,17 @@ function parseExpWb(wb) {
       const sheetExcl = /חד[\s-]?פעמי|חריג/.test(`${x[0] || ''} ${x[3] || ''} ${x[5] || ''}`);
       exp.push({ t: String(x[0] || ''), a: amt, c: cat, ym: fd.getFullYear() * 100 + fd.getMonth() + 1, d: fd.getDate(), sheetExcl });
     }
-    const mDt = toExcelDate(x[9]);
-    const mAmt = typeof x[11] === 'number' ? x[11] : num(x[11]);
-    if (mDt && mAmt > 0) mon.push({ ym: ymOf(mDt), inc: num(x[13]) });
+    const ym = toMonthYm(x[dtCol]);
+    if (ym) {
+      const rowNum = idx + 2;
+      const mAmt = readNumCell(x, amtCol, rowNum);
+      const mInc = readNumCell(x, incCol, rowNum);
+      if (mInc > 0 || mAmt > 0) monMap[ym] = (monMap[ym] || 0) + Math.max(0, mInc);
+    }
     const cpAmt = typeof x[cj + 1] === 'number' ? x[cj + 1] : num(x[cj + 1]);
     if (x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
   });
+  const mon = Object.entries(monMap).map(([ym, inc]) => ({ ym: +ym, inc })).sort((a, b) => a.ym - b.ym);
   const extra = extractExtra(wb);
   return { exp, mon, cp, bud: extra.bud, sal: extra.sal };
 }
@@ -393,7 +484,7 @@ async function getFileBuffer(name, kind) {
   }
   if (!l.files || !l.files.length) throw new Error('לא נמצא בדרייב קובץ ששמו כולל: ' + name);
   if (kind) {
-    const f0 = l.files[0], sig = f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const f0 = l.files[0], sig = 'p2|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null; /* unchanged: skip download + parse */
     fileSig[kind] = sig;
   }
@@ -603,25 +694,37 @@ function trendsCard(ys, i) {
     return `<div class="tr-row"><span class="ci" style="width:36px;height:36px;font-size:17px;border-radius:12px;background:${col}1c">${ico(it.c)}</span><div class="tr-info"><b>${esc(it.c)}</b><small>${desc}</small></div>${sparkSvg(it.ser, col)}</div>`;
   }).join('')}</div></div>`;
 }
+const monInc = y => T(S.mon.filter(x => x.ym == y), 'inc');
 function cashflowCard(ys, i) {
-  const sy = y => T(S.exp.filter(e => e.ym == y), 'a'), inc = y => (S.mon.find(x => x.ym == y) || {}).inc || 0,
-    l6 = ys.slice(Math.max(0, i - 5), i + 1), wi = l6.filter(y => inc(y) > 0), avgInc = wi.length ? T(wi.map(y => ({ a: inc(y) })), 'a') / wi.length : 0,
-    mx = Math.max(...l6.map(y => Math.max(sy(y), inc(y), avgInc)), 1), mn = y => new Date(Math.floor(y / 100), y % 100 - 1, 1).toLocaleDateString('he-IL', { month: 'short' });
+  const sy = y => T(S.exp.filter(e => e.ym == y), 'a'),
+    l6 = ys.slice(Math.max(0, i - 5), i + 1), wi = l6.filter(y => monInc(y) > 0), avgInc = wi.length ? T(wi.map(y => ({ a: monInc(y) })), 'a') / wi.length : 0,
+    mx = Math.max(...l6.map(y => Math.max(sy(y), monInc(y), avgInc)), 1), mn = y => new Date(Math.floor(y / 100), y % 100 - 1, 1).toLocaleDateString('he-IL', { month: 'short' });
+  const selInc = monInc(S.ym), selExp = sy(S.ym), selNet = selInc - selExp;
   return `<div class="card sl">
     <div class="row" style="padding:0"><h2>הכנסות מול הוצאות</h2><div class="lg2"><span><i class="dot" style="background:var(--g)"></i>הכנסה</span><span><i class="dot" style="background:var(--r)"></i>הוצאה</span></div></div>
     <div class="cf-grid">${l6.map((y, k) => {
-    const iv = inc(y), ev = sy(y), net = iv - ev, on = y == S.ym;
-    const ih = iv > 0 ? Math.max(iv / mx * 100, 7) : Math.max(avgInc / mx * 100, 26);
-    const eh = Math.max(ev / mx * 100, 7);
-    return `<div class="cf-col ${on ? 'on' : ''}" data-y="${y}">
+    const iv = monInc(y), ev = sy(y), net = iv - ev, on = y == S.ym;
+    const ih = iv > 0 ? Math.max(iv / mx * 100, 7) : (avgInc > 0 ? Math.max(avgInc / mx * 100, 7) : 0);
+    const eh = ev > 0 ? Math.max(ev / mx * 100, 7) : 0;
+    const tip = `${mn(y)}: הכנסה ${iv > 0 ? fmt(iv) : 'אין נתון'} · הוצאה ${fmt(ev)}${iv > 0 ? ` · יתרה ${(net >= 0 ? '+' : '') + fmt(net)}` : ''}`;
+    return `<div class="cf-col ${on ? 'on' : ''}" data-y="${y}" title="${esc(tip)}">
         <span class="cf-net ${iv > 0 ? (net >= 0 ? 'pos' : 'neg') : 'mut'}">${iv > 0 ? (net >= 0 ? '+' : '-') + shortK(net) : '—'}</span>
         <div class="cf-bars">
-          <div class="cf-bar ${iv > 0 ? 'inc' : 'ghost'}" style="height:${ih.toFixed(1)}%;animation-delay:${k * 35}ms"></div>
-          <div class="cf-bar exp" style="height:${eh.toFixed(1)}%;animation-delay:${k * 35 + 20}ms"></div>
+          <div class="cf-bar ${iv > 0 ? 'inc' : (ih > 0 ? 'ghost' : 'ghost empty')}" style="height:${ih.toFixed(1)}%;animation-delay:${k * 35}ms"></div>
+          <div class="cf-bar exp${eh > 0 ? '' : ' empty'}" style="height:${eh.toFixed(1)}%;animation-delay:${k * 35 + 20}ms"></div>
         </div>
         <small>${mn(y)}</small>
+        <div class="cf-vals">
+          <span class="cf-v ${iv > 0 ? 'inc' : 'mut'}">${iv > 0 ? shortK(iv) : '—'}</span>
+          <span class="cf-v exp">${shortK(ev)}</span>
+        </div>
       </div>`;
   }).join('')}</div>
+    <div class="cf-sum">
+      <div><span class="lb">הכנסה (${mn(S.ym)})</span><b class="${selInc > 0 ? 'pos' : 'mut'}">${selInc > 0 ? fmt(selInc) : 'אין נתון'}</b></div>
+      <div><span class="lb">הוצאה</span><b class="neg">${fmt(selExp)}</b></div>
+      <div><span class="lb">יתרה</span><b class="${selInc > 0 ? (selNet >= 0 ? 'pos' : 'neg') : 'mut'}">${selInc > 0 ? (selNet >= 0 ? '+' : '') + fmt(selNet) : '—'}</b></div>
+    </div>
   </div>`;
 }
 function monthSheet(ys, sy) {
@@ -652,7 +755,7 @@ function home() {
     pmRentMonths = pm.filter(y => S.exp.some(e => e.ym == y && isRent(e))),
     avgRent = pmRentMonths.length ? T(S.exp.filter(e => pmRentMonths.includes(e.ym) && isRent(e)), 'a') / pmRentMonths.length : 0,
     avgVar = pm.length ? T(S.exp.filter(e => pm.includes(e.ym) && !isRent(e) && !isExcl(e)), 'a') / pm.length : 0,
-    inc = (S.mon.find(x => x.ym == S.ym) || {}).inc || 0,
+    inc = monInc(S.ym),
     cat = {};
   m.forEach(e => (cat[e.c] = cat[e.c] || []).push(e));
   const cs = Object.entries(cat).map(([c, a]) => [c, T(a, 'a'), a]).sort((x, y) => y[1] - x[1]),
@@ -829,7 +932,7 @@ function setPr(p) {
 }
 
 function pvSlidesExtra(ys) {
-  const i = ys.indexOf(S.ym), sy = y => T(S.exp.filter(e => e.ym == y), 'a'), inc = y => (S.mon.find(x => x.ym == y) || {}).inc || 0,
+  const i = ys.indexOf(S.ym), sy = y => T(S.exp.filter(e => e.ym == y), 'a'), inc = monInc,
     l6 = ys.slice(Math.max(0, i - 5), i + 1), wi = l6.filter(y => inc(y) > 0),
     si = T(wi.map(y => ({ a: inc(y) })), 'a'), se = T(wi.map(y => ({ a: sy(y) })), 'a'),
     w = ys.slice(Math.max(0, i - 11), i + 1), cnt = {};
@@ -1169,7 +1272,7 @@ function nwHistoryCard() {
 function forecastCard(ys, i) {
   const pm = ys.slice(Math.max(0, i - 5), i + 1);
   if (!pm.length) return '';
-  const incYs = pm.filter(y => ((S.mon.find(x => x.ym == y) || {}).inc || 0) > 0);
+  const incYs = pm.filter(y => monInc(y) > 0);
   const avgInc = incYs.length ? T(S.mon.filter(x => incYs.includes(x.ym)), 'inc') / incYs.length : 0;
   const avgExp = T(S.exp.filter(e => pm.includes(e.ym) && !isExcl(e)), 'a') / pm.length;
   const now = new Date(), insFuture = S.ins && Array.isArray(S.ins.pay) ? S.ins.pay.filter(p => p.d > now) : [];
@@ -1978,7 +2081,7 @@ function insights(cs, cav) {
     const sh = Math.round(cs[0][1] / tot * 100);
     items.push({ kicker: 'קטגוריה מובילה', title: `${cs[0][0]} מובילה את ההוצאות`, sub: `סכום בקטגוריה: ${fmt(cs[0][1])}`, metric: `${sh}%`, cls: '' });
   }
-  const inc = (S.mon.find(x => x.ym == S.ym) || {}).inc || 0;
+  const inc = monInc(S.ym);
   if (inc > 0) {
     const sr = Math.round(((inc - tot) / inc) * 100);
     items.push({ kicker: 'תזרים חודשי', title: sr >= 0 ? 'חיסכון חודשי חיובי' : 'גירעון תזרימי החודש', sub: `יתרה נטו: ${fmt(inc - tot)}`, metric: S.hide ? '•••' : `${sr}%`, cls: sr >= 0 ? 'pos' : 'neg' });

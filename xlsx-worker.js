@@ -55,11 +55,61 @@ function wDate(v) {
   return null;
 }
 
+function toMonthYm(v) {
+  if (v === null || v === undefined || v === '') return 0;
+  if (v instanceof Date) return isNaN(+v) ? 0 : ymOf(v);
+  if (typeof v === 'number') {
+    if (v > 20000 && v < 100000) {
+      const d = new Date(Math.round((v - 25569) * 864e5));
+      return isNaN(+d) ? 0 : ymOf(d);
+    }
+    const iv = Math.floor(v);
+    if (iv >= 190001 && iv <= 210012 && (iv % 100 >= 1 && iv % 100 <= 12)) return iv;
+    return 0;
+  }
+  const s = String(v).trim();
+  if (!s) return 0;
+  let m = s.match(/^(\d{4})[-./](\d{1,2})(?:[-./]\d{1,2})?$/);
+  if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[1] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/);
+  if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[3] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{4})$/);
+  if (m) { const mo = +m[1]; if (mo >= 1 && mo <= 12) return +m[2] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{2})$/);
+  if (m) { const mo = +m[1]; if (mo >= 1 && mo <= 12) return (2000 + +m[2]) * 100 + mo; }
+  const heMonths = [
+    [/ינואר|ינו/, 1], [/פברואר|פבר/, 2], [/מרץ|מרס/, 3], [/אפריל|אפר/, 4],
+    [/מאי/, 5], [/יוני|יונ/, 6], [/יולי|יול/, 7], [/אוגוסט|אוג/, 8],
+    [/ספטמבר|ספט/, 9], [/אוקטובר|אוק/, 10], [/נובמבר|נוב/, 11], [/דצמבר|דצמ/, 12]
+  ];
+  const hm = heMonths.find(([rx]) => rx.test(s));
+  if (hm) {
+    const ym = s.match(/\b(20\d{2})\b/) || s.match(/\b(\d{2})\b/);
+    if (ym) return (+ym[1] < 100 ? 2000 + +ym[1] : +ym[1]) * 100 + hm[1];
+  }
+  const d = wDate(s);
+  return d ? ymOf(d) : 0;
+}
+
 function parseExp(wb) {
   const rows = XLSX.utils.sheet_to_json(wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
-  const exp = [], mon = [], cp = [], bud = {}, sal = {};
+  const exp = [], cp = [], bud = {}, sal = {}, monMap = {};
   const gi = (rows[0] || []).findIndex(c => String(c || '').includes('גיפט'));
   const cj = gi >= 0 ? gi : 23;
+  let incCol = -1, dtCol = -1, amtCol = -1;
+  for (let hr = 0; hr < Math.min(3, rows.length); hr++) {
+    const r = rows[hr] || [];
+    for (let c = 6; c < Math.min(r.length, cj); c++) {
+      const txt = String(r[c] || '').trim();
+      if (!txt) continue;
+      if (incCol < 0 && /הכנס|משכור/.test(txt) && !/ממוצע|יעד/.test(txt)) incCol = c;
+      else if (dtCol < 0 && /חודש|תאריך/.test(txt)) dtCol = c;
+      else if (amtCol < 0 && /הוצא/.test(txt) && !/ממוצע|יעד/.test(txt)) amtCol = c;
+    }
+  }
+  if (incCol < 0) incCol = 13;
+  if (dtCol < 0 || dtCol >= incCol) dtCol = 9;
+  if (amtCol < 0 || amtCol === dtCol || amtCol === incCol) amtCol = dtCol === 9 ? 11 : dtCol + 2;
 
   rows.slice(1).forEach(x => {
     if (!x) return;
@@ -84,13 +134,17 @@ function parseExp(wb) {
         sheetExcl
       });
     }
-    if (x[9] instanceof Date && typeof x[11] === 'number') {
-      mon.push({ ym: ymOf(x[9]), inc: +x[13] || 0 });
+    const ym = toMonthYm(x[dtCol]);
+    if (ym) {
+      const mAmt = wNum(x[amtCol]);
+      const mInc = wNum(x[incCol]);
+      if (mInc > 0 || mAmt > 0) monMap[ym] = (monMap[ym] || 0) + Math.max(0, mInc);
     }
     if (x[cj] && typeof x[cj + 1] === 'number' && !String(x[cj]).startsWith('סה')) {
       cp.push({ n: String(x[cj]), a: x[cj + 1], c: String(x[cj + 2] || '') });
     }
   });
+  const mon = Object.entries(monMap).map(([ym, inc]) => ({ ym: +ym, inc })).sort((a, b) => a.ym - b.ym);
 
   const bs = wb.Sheets['תקציב'];
   if (bs) {

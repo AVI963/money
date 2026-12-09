@@ -478,10 +478,10 @@ h2{font-size:16.5px;font-weight:800;margin:0 0 6px;letter-spacing:-.2px;color:va
 /* ==========================================================================
    Charts & Data Visualizations (Clean Grids, Crisp Bars & Smooth Scrubbing)
    ========================================================================== */
-.cf-grid{display:flex;gap:6px;height:154px;direction:rtl;margin-top:12px;align-items:stretch}
+.cf-grid{display:flex;gap:6px;height:178px;direction:rtl;margin-top:12px;align-items:stretch}
 .cf-col{
-  flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
-  gap:5px;padding:6px 3px 5px;border-radius:var(--r-sm);cursor:pointer;
+  flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+  gap:4px;padding:6px 2px 5px;border-radius:var(--r-sm);cursor:pointer;
   transition:background .18s ease,transform .16s ease
 }
 .cf-col:hover{background:var(--card2)}
@@ -495,8 +495,21 @@ h2{font-size:16.5px;font-weight:800;margin:0 0 6px;letter-spacing:-.2px;color:va
 .cf-bar.inc{background:linear-gradient(180deg,#10b981,#059669)}
 .cf-bar.exp{background:linear-gradient(180deg,#f87171,#dc2626)}
 .cf-bar.ghost{background:transparent;border:1.5px dashed var(--line)}
+.cf-bar.empty{border-color:transparent;opacity:0}
 .cf-col small{font-size:11px;color:var(--mut);font-weight:600}
 .cf-col.on small{color:var(--g);font-weight:800}
+.cf-vals{display:flex;flex-direction:column;align-items:center;gap:1px;line-height:1.15;margin-top:1px}
+.cf-v{font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.2px;white-space:nowrap}
+.cf-v.inc{color:var(--g)}
+.cf-v.exp{color:var(--r)}
+.cf-v.mut{color:var(--mut);font-weight:600}
+.cf-sum{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
+  margin-top:10px;padding-top:10px;border-top:1px solid var(--line);text-align:center
+}
+.cf-sum>div{min-width:0}
+.cf-sum .lb{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cf-sum b{display:block;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px;white-space:nowrap}
 
 /* Legacy Bars (Mortgage actual charges) */
 .bars{display:flex;gap:8px;height:130px;direction:rtl;position:relative;margin-top:10px}
