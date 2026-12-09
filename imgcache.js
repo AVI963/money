@@ -8,6 +8,7 @@
   var pending = new Set();
   var queue = [], running = 0, MAX_PAR = 3;
   var db = null, isReady = false, failed = new Set();
+  var observer = null;
 
   function openDb() {
     return new Promise(function (res) {
@@ -37,6 +38,7 @@
     }
     isReady = true;
     hydrate();
+    observeDom();
   })();
 
   function put(id, blob) {
@@ -119,14 +121,15 @@
   }
 
   function idFromSrc(src) {
-    var m = String(src || '').match(/drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/);
+    var s = String(src || '');
+    var m = s.match(/(?:drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=|\/d\/)([a-zA-Z0-9_-]{10,})/);
     return m ? m[1] : '';
   }
 
   /* swap network thumbnails for cached blobs and queue the rest for caching */
   function hydrate(root) {
     if (!isReady) return;
-    var imgs = (root || document).querySelectorAll('img[src*="drive.google.com/thumbnail"][src*="sz=w400"], img[data-did]');
+    var imgs = (root || document).querySelectorAll('img[src*="drive.google.com/thumbnail"], img[data-did]');
     Array.prototype.forEach.call(imgs, function (img) {
       var id = img.getAttribute('data-did') || idFromSrc(img.getAttribute('src'));
       if (!id) return;
@@ -135,6 +138,19 @@
       if (u && img.getAttribute('src') !== u) img.src = u;
       else if (!u && typeof token !== 'undefined' && token) enqueue(id);
     });
+  }
+
+  function observeDom() {
+    if (observer || typeof MutationObserver === 'undefined' || !document.body) return;
+    observer = new MutationObserver(function (mutations) {
+      for (var i = 0; i < mutations.length; i++) {
+        if (mutations[i].addedNodes && mutations[i].addedNodes.length) {
+          hydrate();
+          break;
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   window.IMG = {
