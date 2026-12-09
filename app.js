@@ -3918,7 +3918,7 @@ function cp() {
         <button type="button" class="chip2 ${ordEd ? 'on' : ''}" data-cp-ord-tog style="padding:6px 11px;font-size:12px">${ordEd ? 'סיום ✓' : 'סדר כרטיסים ✎'}</button>
       </div>
     </div>
-  </div>${addModal}`
+  </div>${addModal}
   <div class="cp-grid ${ordEd ? 'ord-mode' : ''}">${ordered.map(({ c, origIdx }, idx) => {
     const codeStr = String(c.c || '').trim(), codeUrl = cpUrlOf(codeStr);
     const codeBadge = codeStr ? (codeUrl ? '🔗 קישור למימוש' : `🔑 ${esc(codeStr)}`) : 'ללא קוד';
