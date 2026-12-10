@@ -174,6 +174,30 @@ function syncLabel() {
   const t = mins < 1 ? 'עודכן עכשיו' : mins < 60 ? `לפני ${mins} דק׳` : new Date(S.syncAt).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
   return { cls: token ? '' : 'off', txt: t };
 }
+function updateSyncPill() {
+  const slb = syncLabel();
+  document.querySelectorAll('header .sync-pill').forEach(el => {
+    el.className = 'sync-pill ' + (slb.cls || '');
+    el.innerHTML = '<i></i>' + esc(slb.txt);
+  });
+  document.querySelectorAll('header [data-sync]').forEach(el => el.classList.toggle('spin', !!S.syncing));
+}
+function dataSig() {
+  return JSON.stringify([
+    S.exp.length, S.mon, S.inv.length, S.pen.length, S.docs.length,
+    !!S.ins, !!S.mort, S.cp.length, S.salCpLoaded,
+    S.sal ? Object.keys(S.sal).length : 0, S.err
+  ]);
+}
+function drawKeepScroll() {
+  const wy = window.scrollY || 0;
+  const slot = document.getElementById('pw-main-slot');
+  const sy = slot ? slot.scrollTop : 0;
+  draw(true);
+  const slot2 = document.getElementById('pw-main-slot');
+  if (slot2 && sy) slot2.scrollTop = sy;
+  if (wy) window.scrollTo(0, wy);
+}
 
 async function driveFetchWithRetry(url, opts = {}, retried = false) {
   if (!token && ls('rt')) await refresh();
@@ -285,7 +309,7 @@ function toExcelDate(v) {
   }
   return null;
 }
-function toMonthYm(v) {
+function toMonthYm(v, fallbackYr = 0) {
   if (v === null || v === undefined || v === '') return 0;
   if (v instanceof Date) return isNaN(+v) ? 0 : ymOf(v);
   if (typeof v === 'number') {
@@ -316,6 +340,7 @@ function toMonthYm(v) {
   if (hm) {
     const ym = s.match(/\b(20\d{2})\b/) || s.match(/\b(\d{2})\b/);
     if (ym) return (+ym[1] < 100 ? 2000 + +ym[1] : +ym[1]) * 100 + hm[1];
+    if (fallbackYr) return fallbackYr * 100 + hm[1];
   }
   const d = toExcelDate(s);
   return d ? ymOf(d) : 0;
@@ -402,6 +427,21 @@ function parseExpWb(wb) {
     if (x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
   });
 
+  const fallbackYr = exp.length ? Math.floor(Math.max(...exp.map(e => e.ym)) / 100) : new Date().getFullYear();
+  const readYmCellYr = (targetWs, shName, row, colIdx, rowNum) => {
+    const raw = row ? row[colIdx] : undefined;
+    const ym0 = toMonthYm(raw, fallbackYr);
+    if (ym0) return ym0;
+    if (targetWs) {
+      const addr = colS(colIdx) + rowNum;
+      const c = targetWs[addr];
+      if (c && c.v !== undefined) { const ym1 = toMonthYm(c.v, fallbackYr); if (ym1) return ym1; }
+      if (c && c.w) { const ym2 = toMonthYm(c.w, fallbackYr); if (ym2) return ym2; }
+      if (c && c.f) { const v = getSheetVal(shName, addr); const ym3 = toMonthYm(v, fallbackYr); if (ym3) return ym3; }
+    }
+    return 0;
+  };
+
   // Collect all candidate (dtCol, incCol) pairs in main sheet and pick the one with actual monthly income data
   const dtCands = new Set([9]), incCands = new Set([13]);
   for (let hr = 0; hr < Math.min(6, rows.length); hr++) {
@@ -410,20 +450,20 @@ function parseExpWb(wb) {
       const txt = String(r[c] || '').trim();
       if (!txt) continue;
       if (/חודש|תאריך|תקופה/.test(txt)) dtCands.add(c);
-      if (/הכנס|משכור|נטו/.test(txt) && !/ממוצע|יעד|הוצא/.test(txt)) incCands.add(c);
+      if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) incCands.add(c);
     }
   }
   let bestMap = null, bestIncCount = -1, bestYmCount = -1;
   for (const dCol of dtCands) {
     for (const iCol of incCands) {
-      if (dCol === iCol || iCol < dCol) continue;
+      if (dCol === iCol) continue;
       const curMap = {};
       let incCount = 0, ymCount = 0;
       for (let idx = 0; idx < rows.length - 1; idx++) {
         const x = rows[idx + 1];
         if (!x) continue;
         const rowNum = idx + 2;
-        const ym = readYmCell(ws, mainName, x, dCol, rowNum);
+        const ym = readYmCellYr(ws, mainName, x, dCol, rowNum);
         if (!ym) continue;
         ymCount++;
         const mInc = readNumCell(ws, mainName, x, iCol, rowNum);
@@ -443,10 +483,10 @@ function parseExpWb(wb) {
   }
   if (bestMap) Object.assign(monMap, bestMap);
 
-  // Fallback: if no positive income found on main sheet, check dedicated income/salary sheets
+  // Fallback: if no positive income found on main sheet, scan all other sheets
   if (bestIncCount <= 0) {
     for (const shName of wb.SheetNames) {
-      if (shName === mainName || !/הכנס|משכור|שכר|תזרים/.test(shName)) continue;
+      if (shName === mainName) continue;
       const sws = wb.Sheets[shName];
       const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true });
       let sDt = -1, sInc = -1;
@@ -456,15 +496,15 @@ function parseExpWb(wb) {
           const txt = String(r[c] || '').trim();
           if (!txt) continue;
           if (sDt < 0 && /חודש|תאריך|תקופה/.test(txt)) sDt = c;
-          if (sInc < 0 && /הכנס|משכור|נטו|סכום/.test(txt) && !/ממוצע|יעד|הוצא/.test(txt)) sInc = c;
+          if (sInc < 0 && /הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) sInc = c;
         }
       }
-      if (sDt >= 0 && sInc >= 0) {
+      if (sDt >= 0 && sInc >= 0 && sDt !== sInc) {
         for (let idx = 0; idx < sRows.length - 1; idx++) {
           const x = sRows[idx + 1];
           if (!x) continue;
           const rowNum = idx + 2;
-          const ym = readYmCell(sws, shName, x, sDt, rowNum);
+          const ym = readYmCellYr(sws, shName, x, sDt, rowNum);
           const mInc = ym ? readNumCell(sws, shName, x, sInc, rowNum) : 0;
           if (ym && mInc > 0) monMap[ym] = (monMap[ym] || 0) + mInc;
         }
@@ -598,8 +638,9 @@ async function load() {
   }
   loadPromise = (async () => {
     const hadUI = !$('nav').hidden || S.exp.length > 0 || !!salMap();
+    const prevSig = hadUI ? dataSig() : '';
     S.syncing = true;
-    if (hadUI) { $('nav').hidden = false; draw(true) }
+    if (hadUI) { $('nav').hidden = false; updateSyncPill(); }
     else $('#app').innerHTML = skeletonScreen();
 
     try {
@@ -684,7 +725,12 @@ async function load() {
       S.rt2 = 0;
       S.syncing = false;
       $('nav').hidden = false;
-      draw(renderedEarly);
+      if (!hadUI || !renderedEarly && dataSig() !== prevSig) {
+        if (hadUI) drawKeepScroll();
+        else draw(renderedEarly);
+      } else {
+        updateSyncPill();
+      }
       S.files = null;
       ensureAcct();
       if (S.tab == 'more' && (S.sub == 'dc' || S.sub == 'wr')) loadFiles();
@@ -2952,7 +2998,7 @@ function fev(f, get, getSheet) {
     if (/^(?:TRUE|FALSE)$/i.test(t)) return t.toUpperCase() === 'TRUE';
     if (/^\d|^\./.test(t)) return t.endsWith('%') ? parseFloat(t) / 100 : parseFloat(t);
     if (T[i] == '(' && /^[A-Z][A-Z0-9._]*$/i.test(t)) {
-      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()); } while (T[i] == ','); } if (T[i] == ')') i++;
+      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',' || T[i] == ';') i++; args.push(E()); } while (T[i] == ',' || T[i] == ';'); } if (T[i] == ')') i++;
       const n = t.toUpperCase(), fl = args.flatMap(flatVals).map(toNum);
       if (n == 'SUM') return fl.reduce((s, x) => s + x, 0);
       if (n == 'AVERAGE') return fl.length ? fl.reduce((s, x) => s + x, 0) / fl.length : 0;
@@ -3169,7 +3215,7 @@ function salCalc(ov) {
       const c = C[a];
       if (!c) return 0;
       vis.add(a);
-      const res = c.f ? fev(c.f, get) : (typeof c.v == 'number' ? c.v : 0);
+      const res = c.f ? fev(c.f, get) : (typeof c.v == 'number' ? c.v : num(c.v));
       m[a] = typeof res === 'number' && Number.isFinite(res) ? res : (typeof res === 'boolean' ? +res : 0);
       vis.delete(a);
       return m[a];
@@ -3219,9 +3265,9 @@ function mapSalCells(C) {
   const rShiftStart = findRowA(/משמרת בוקר/) || (findRowA(/סוג משמרת/) ? findRowA(/סוג משמרת/) + 1 : 0);
   const rGross = findRowA(/שכר ברוטו|^ברוטו/);
   const rNet = findRowA(/שכר נטו|נטו לתשלום/, rGross || 1);
-  if (wageHdr && rShiftStart && rGross && rNet) {
-    const wCol = wageHdr[0], wRow = +wageHdr.slice(1);
-    const wage = C[wCol + (wRow + 1)] ? (wCol + (wRow + 1)) : 'B4';
+  if (rShiftStart && rGross && rNet) {
+    const wCol = wageHdr ? wageHdr[0] : 'B', wRow = wageHdr ? +wageHdr.slice(1) : 3;
+    const wage = C[wCol + (wRow + 1)] ? (wCol + (wRow + 1)) : (wageHdr ? wCol + (wRow + 1) : 'B4');
     const rShiftEnd = findRowA(/סה["״]?כ משמרות/, rShiftStart) || (rShiftStart + 7);
     const shMain = [];
     for (let r = rShiftStart; r < rShiftEnd; r++) {
@@ -3307,8 +3353,78 @@ function mapSalCells(C) {
     net: netCol + (r3 + 1)
   };
 }
+function ensureVert2026Formulas(C, M) {
+  if (!C || !M || M.layout !== 'vert2026') return;
+  const hasVal = k => C[k] && (C[k].f || (typeof C[k].v === 'number' && Number.isFinite(C[k].v) && C[k].v !== 0));
+  if (!hasVal(M.wage)) C[M.wage] = { v: 70.61 };
+  const wageNum = C[M.wage].f ? 0 : num(C[M.wage].v);
+  if (typeof C[M.wage].v === 'string' && wageNum > 0) C[M.wage].v = wageNum;
+  if (!hasVal('D4')) C['D4'] = { v: 58 };
+  if (!hasVal('E4')) C['E4'] = { v: 665.5 };
+  const mainMult = [
+    `IF(SUM(${M.sh[0]?.cA || 'B8'}:${M.sh[Math.max(0, M.mainCount - 1)]?.cA || 'B14'})+${M.sh[M.mainCount]?.cA ? 'B22' : '0'}>=6,8.4,8)`,
+    '10.8', '12',
+    `IF(SUM(${M.sh[0]?.cA || 'B8'}:${M.sh[Math.max(0, M.mainCount - 1)]?.cA || 'B14'})+${M.sh[M.mainCount]?.cA ? 'B22' : '0'}>=6,8.8,8)`,
+    '13.6', '16', '15'
+  ];
+  const exMult = ['8*(2/3)', '8*(6/7)', '14'];
+  M.sh.forEach((s, idx) => {
+    const r = +(s.cA.match(/\d+/) || [0])[0];
+    if (!r) return;
+    if (!C[s.cA]) C[s.cA] = { v: 0 };
+    const cCol = 'C' + r;
+    if (!hasVal(cCol)) {
+      const f = idx < M.mainCount ? (mainMult[idx] || '8') : (exMult[idx - M.mainCount] || '8');
+      C[cCol] = { f };
+    }
+    if (!hasVal(s.rA)) C[s.rA] = { f: `$${M.wage[0]}$${M.wage.slice(1)}*${cCol}` };
+    if (!hasVal(s.tA)) C[s.tA] = { f: `${s.cA}*${s.rA}` };
+  });
+  if (M.mainCount > 0 && M.shiftTot) {
+    const r0 = M.sh[0].cA.slice(1), r1 = M.sh[M.mainCount - 1].cA.slice(1);
+    const bTot = 'B' + M.shiftTot.slice(1);
+    if (!hasVal(bTot)) C[bTot] = { f: `SUM(B${r0}:B${r1})` };
+    if (!hasVal(M.shiftTot)) C[M.shiftTot] = { f: `SUM(E${r0}:E${r1})` };
+  }
+  if (M.exCount > 0 && M.exTot) {
+    const r0 = M.sh[M.mainCount].cA.slice(1), r1 = M.sh[M.sh.length - 1].cA.slice(1);
+    const bTot = 'B' + M.exTot.slice(1);
+    if (!hasVal(bTot)) C[bTot] = { f: `SUM(B${r0}:B${r1})` };
+    if (!hasVal(M.exTot)) C[M.exTot] = { f: `SUM(E${r0}:E${r1})` };
+  }
+  if (M.ad.length && M.addTot) {
+    const r0 = M.ad[0].a.slice(1), r1 = M.ad[M.ad.length - 1].a.slice(1);
+    if (!hasVal(M.addTot)) C[M.addTot] = { f: `SUM(B${r0}:B${r1})` };
+  }
+  if (M.gross && !hasVal(M.gross)) {
+    const parts = [M.shiftTot, M.exTot, M.addTot].filter(Boolean);
+    if (parts.length) C[M.gross] = { f: parts.join('+') };
+  }
+  const gRef = M.gross || 'B34';
+  const addRef = M.addTot || 'B30';
+  const pensBaseAd = M.ad[0]?.a || 'B26';
+  const gemelAds = M.ad.slice(1).map(x => x.a).join('+') || 'B27+B28+B29';
+  const shCntRef = M.shiftTot ? 'B' + M.shiftTot.slice(1) : 'B15';
+  const exCntRef = M.exTot ? 'B' + M.exTot.slice(1) : '0';
+  const dedFormulas = [
+    `-(${gRef}-${addRef}+${pensBaseAd})*0.07`,
+    `-((${shCntRef}+${exCntRef})*8*$${M.wage[0]}$${M.wage.slice(1)})*0.025`,
+    `-(${gemelAds})*0.05`,
+    `=-MAX(0,IF(${gRef}<=7010,${gRef}*0.1,IF(${gRef}<=10060,701+(${gRef}-7010)*0.14,IF(${gRef}<=16150,1128+(${gRef}-10060)*0.2,2346+(${gRef}-16150)*0.31)))-$E$4-0.0245*(${gRef}-236))-IF(${gRef}<=7703,${gRef}*0.0427,328.92+(${gRef}-7703)*0.12)`.slice(1),
+    '-$D$4'
+  ];
+  M.ded.forEach((d, idx) => {
+    if (!hasVal(d.a) && dedFormulas[idx]) C[d.a] = { f: dedFormulas[idx] };
+  });
+  if (M.net && !hasVal(M.net)) {
+    const lastDed = M.ded.length ? M.ded[M.ded.length - 1].a.slice(1) : gRef.slice(1);
+    C[M.net] = { f: `SUM(${gRef}:B${lastDed})` };
+  }
+}
 function salMap() {
-  return mapSalCells(S.sal);
+  const M = mapSalCells(S.sal);
+  if (M && M.layout === 'vert2026') ensureVert2026Formulas(S.sal, M);
+  return M;
 }
 function getSalBaseInfo(M, base) {
   const w0 = +base(M.wage) || 0;
@@ -3584,7 +3700,7 @@ async function quotes() {
     if (n || matchedAny) {
       S.qt = new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
       saveSnap();
-      if (S.tab === 'inv' || S.tab === 'home') draw(true);
+      if (S.tab === 'inv' || S.tab === 'home') drawKeepScroll();
     }
   } catch (e) {
     if (e && e.name === 'AbortError') return;
@@ -3772,7 +3888,7 @@ function parseSalCpBuffer(buffer) {
   }
   const cwsName = wb.SheetNames.find(n => n.trim() === 'קופונים') || wb.SheetNames.find(n => n.includes('קופונים'));
   const cws = cwsName ? wb.Sheets[cwsName] : null;
-  if (!sws || !Object.keys(sal).length || !mapSalCells(sal)) throw new Error('לא נמצא גיליון "מחשבון שכר" תקין בקובץ ' + APP_CONFIG.salCpFileName + ' (גיליונות: ' + (wb.SheetNames || []).join(', ') + ')');
+  const _salM = mapSalCells(sal); if (_salM) ensureVert2026Formulas(sal, _salM); if (!sws || !Object.keys(sal).length || !_salM) throw new Error('לא נמצא גיליון "מחשבון שכר" תקין בקובץ ' + APP_CONFIG.salCpFileName + ' (גיליונות: ' + (wb.SheetNames || []).join(', ') + ')');
   const allRows = [];
   const activeCp = [];
   if (cws) {
@@ -5020,7 +5136,7 @@ document.addEventListener('keydown', e => {
 });
 
 window._onShopLoaded = () => {
-  if (!$('nav').hidden && (S.tab === 'home' || (S.tab === 'more' && !S.sub))) draw(true);
+  if (!$('nav').hidden && (S.tab === 'home' || (S.tab === 'more' && !S.sub))) drawKeepScroll();
 };
 
 (function boot() {
@@ -5081,16 +5197,6 @@ window._onShopLoaded = () => {
 })();
 
 if ('serviceWorker' in navigator) {
-  let swRefreshing = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (swRefreshing) return;
-    try {
-      if (sessionStorage.getItem('sw_reloaded_v37')) return;
-      sessionStorage.setItem('sw_reloaded_v37', '1');
-    } catch (e) { }
-    swRefreshing = true;
-    location.reload();
-  });
   navigator.serviceWorker.register('sw.js').then(reg => {
     if (reg.update) reg.update().catch(() => { });
   }).catch(() => { });

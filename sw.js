@@ -1,4 +1,4 @@
-const C = 'money-v37';
+const C = 'money-v38';
 const CORE_ASSETS = [
   './',
   'index.html',

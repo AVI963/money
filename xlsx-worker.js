@@ -55,7 +55,7 @@ function wDate(v) {
   return null;
 }
 
-function toMonthYm(v) {
+function toMonthYm(v, fallbackYr = 0) {
   if (v === null || v === undefined || v === '') return 0;
   if (v instanceof Date) return isNaN(+v) ? 0 : ymOf(v);
   if (typeof v === 'number') {
@@ -86,6 +86,7 @@ function toMonthYm(v) {
   if (hm) {
     const ym = s.match(/\b(20\d{2})\b/) || s.match(/\b(\d{2})\b/);
     if (ym) return (+ym[1] < 100 ? 2000 + +ym[1] : +ym[1]) * 100 + hm[1];
+    if (fallbackYr) return fallbackYr * 100 + hm[1];
   }
   const d = wDate(s);
   return d ? ymOf(d) : 0;
@@ -172,7 +173,7 @@ function fev(f, get, getSheet) {
     if (/^(?:TRUE|FALSE)$/i.test(t)) return t.toUpperCase() === 'TRUE';
     if (/^\d|^\./.test(t)) return t.endsWith('%') ? parseFloat(t) / 100 : parseFloat(t);
     if (T[i] == '(' && /^[A-Z][A-Z0-9._]*$/i.test(t)) {
-      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()); } while (T[i] == ','); } if (T[i] == ')') i++;
+      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',' || T[i] == ';') i++; args.push(E()); } while (T[i] == ',' || T[i] == ';'); } if (T[i] == ')') i++;
       const n = t.toUpperCase(), fl = args.flatMap(flatVals).map(toNum);
       if (n == 'SUM') return fl.reduce((s, x) => s + x, 0);
       if (n == 'AVERAGE') return fl.length ? fl.reduce((s, x) => s + x, 0) / fl.length : 0;
@@ -390,6 +391,21 @@ function parseExp(wb) {
     if (x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
   });
 
+  const fallbackYr = exp.length ? Math.floor(Math.max(...exp.map(e => e.ym)) / 100) : new Date().getFullYear();
+  const readYmCellYr = (targetWs, shName, row, colIdx, rowNum) => {
+    const raw = row ? row[colIdx] : undefined;
+    const ym0 = toMonthYm(raw, fallbackYr);
+    if (ym0) return ym0;
+    if (targetWs) {
+      const addr = colS(colIdx) + rowNum;
+      const c = targetWs[addr];
+      if (c && c.v !== undefined) { const ym1 = toMonthYm(c.v, fallbackYr); if (ym1) return ym1; }
+      if (c && c.w) { const ym2 = toMonthYm(c.w, fallbackYr); if (ym2) return ym2; }
+      if (c && c.f) { const v = getSheetVal(shName, addr); const ym3 = toMonthYm(v, fallbackYr); if (ym3) return ym3; }
+    }
+    return 0;
+  };
+
   // Collect all candidate (dtCol, incCol) pairs in main sheet and pick the one with actual monthly income data
   const dtCands = new Set([9]), incCands = new Set([13]);
   for (let hr = 0; hr < Math.min(6, rows.length); hr++) {
@@ -398,20 +414,20 @@ function parseExp(wb) {
       const txt = String(r[c] || '').trim();
       if (!txt) continue;
       if (/חודש|תאריך|תקופה/.test(txt)) dtCands.add(c);
-      if (/הכנס|משכור|נטו/.test(txt) && !/ממוצע|יעד|הוצא/.test(txt)) incCands.add(c);
+      if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) incCands.add(c);
     }
   }
   let bestMap = null, bestIncCount = -1, bestYmCount = -1;
   for (const dCol of dtCands) {
     for (const iCol of incCands) {
-      if (dCol === iCol || iCol < dCol) continue;
+      if (dCol === iCol) continue;
       const curMap = {};
       let incCount = 0, ymCount = 0;
       for (let idx = 0; idx < rows.length - 1; idx++) {
         const x = rows[idx + 1];
         if (!x) continue;
         const rowNum = idx + 2;
-        const ym = readYmCell(ws, mainName, x, dCol, rowNum);
+        const ym = readYmCellYr(ws, mainName, x, dCol, rowNum);
         if (!ym) continue;
         ymCount++;
         const mInc = readNumCell(ws, mainName, x, iCol, rowNum);
@@ -431,10 +447,10 @@ function parseExp(wb) {
   }
   if (bestMap) Object.assign(monMap, bestMap);
 
-  // Fallback: if no positive income found on main sheet, check dedicated income/salary sheets
+  // Fallback: if no positive income found on main sheet, scan all other sheets
   if (bestIncCount <= 0) {
     for (const shName of wb.SheetNames) {
-      if (shName === mainName || !/הכנס|משכור|שכר|תזרים/.test(shName)) continue;
+      if (shName === mainName) continue;
       const sws = wb.Sheets[shName];
       const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true });
       let sDt = -1, sInc = -1;
@@ -444,15 +460,15 @@ function parseExp(wb) {
           const txt = String(r[c] || '').trim();
           if (!txt) continue;
           if (sDt < 0 && /חודש|תאריך|תקופה/.test(txt)) sDt = c;
-          if (sInc < 0 && /הכנס|משכור|נטו|סכום/.test(txt) && !/ממוצע|יעד|הוצא/.test(txt)) sInc = c;
+          if (sInc < 0 && /הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) sInc = c;
         }
       }
-      if (sDt >= 0 && sInc >= 0) {
+      if (sDt >= 0 && sInc >= 0 && sDt !== sInc) {
         for (let idx = 0; idx < sRows.length - 1; idx++) {
           const x = sRows[idx + 1];
           if (!x) continue;
           const rowNum = idx + 2;
-          const ym = readYmCell(sws, shName, x, sDt, rowNum);
+          const ym = readYmCellYr(sws, shName, x, sDt, rowNum);
           const mInc = ym ? readNumCell(sws, shName, x, sInc, rowNum) : 0;
           if (ym && mInc > 0) monMap[ym] = (monMap[ym] || 0) + mInc;
         }
