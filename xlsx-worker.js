@@ -419,7 +419,7 @@ function parseExp(wb) {
       if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) incCands.add(c);
     }
   }
-  let bestMap = null, bestIncCount = -1, bestYmCount = -1;
+  let bestMap = null, bestIncYms = -1, bestIncCount = -1, bestYmCount = -1;
   for (const dCol of dtCands) {
     for (const iCol of incCands) {
       if (dCol === iCol) continue;
@@ -440,9 +440,12 @@ function parseExp(wb) {
           curMap[ym] = 0;
         }
       }
-      if (incCount > bestIncCount || (incCount === bestIncCount && ymCount > bestYmCount)) {
+      const incYms = Object.values(curMap).filter(v => v > 0).length;
+      const distYms = Object.keys(curMap).length;
+      if (incYms > bestIncYms || (incYms === bestIncYms && incCount > bestIncCount) || (incYms === bestIncYms && incCount === bestIncCount && distYms > bestYmCount)) {
+        bestIncYms = incYms;
         bestIncCount = incCount;
-        bestYmCount = ymCount;
+        bestYmCount = distYms;
         bestMap = curMap;
       }
     }

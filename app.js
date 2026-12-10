@@ -455,7 +455,7 @@ function parseExpWb(wb) {
       if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) incCands.add(c);
     }
   }
-  let bestMap = null, bestIncCount = -1, bestYmCount = -1;
+  let bestMap = null, bestIncYms = -1, bestIncCount = -1, bestYmCount = -1;
   for (const dCol of dtCands) {
     for (const iCol of incCands) {
       if (dCol === iCol) continue;
@@ -476,9 +476,12 @@ function parseExpWb(wb) {
           curMap[ym] = 0;
         }
       }
-      if (incCount > bestIncCount || (incCount === bestIncCount && ymCount > bestYmCount)) {
+      const incYms = Object.values(curMap).filter(v => v > 0).length;
+      const distYms = Object.keys(curMap).length;
+      if (incYms > bestIncYms || (incYms === bestIncYms && incCount > bestIncCount) || (incYms === bestIncYms && incCount === bestIncCount && distYms > bestYmCount)) {
+        bestIncYms = incYms;
         bestIncCount = incCount;
-        bestYmCount = ymCount;
+        bestYmCount = distYms;
         bestMap = curMap;
       }
     }
@@ -608,7 +611,7 @@ async function getFileBuffer(name, kind) {
   }
   if (!l.files || !l.files.length) throw new Error('לא נמצא בדרייב קובץ ששמו כולל: ' + name);
   if (kind) {
-    const f0 = l.files[0], sig = 'p5|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const f0 = l.files[0], sig = 'p6|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null; /* unchanged: skip download + parse */
     fileSig[kind] = sig;
   }
@@ -3857,7 +3860,7 @@ async function getSalCpBuffer(kind = 'salcp') {
   salCpDriveMeta = { fileId: f0.id, mimeType: f0.mimeType || '', folderId: finFolderId || (f0.parents && f0.parents[0]) || '' };
   ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
   if (kind) {
-    const sig = 'p5|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const sig = 'p6|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null;
     fileSig[kind] = sig;
   }
@@ -4181,7 +4184,7 @@ async function syncSalCpToDrive() {
         salCpDriveMeta = { fileId, folderId: finFolderId || '' };
         ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
         if (created.md5Checksum || created.modifiedTime) {
-          ls('fm_salcp', 'p5|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
+          ls('fm_salcp', 'p6|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
         }
         salCpPendingPush = false;
         ls(SALCP_DIRTY_KEY, null);
@@ -4202,7 +4205,7 @@ async function syncSalCpToDrive() {
     salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId };
     ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
     if (updMeta && (updMeta.md5Checksum || updMeta.modifiedTime)) {
-      ls('fm_salcp', 'p5|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
+      ls('fm_salcp', 'p6|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
     }
     salCpPendingPush = false;
     ls(SALCP_DIRTY_KEY, null);
