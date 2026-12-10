@@ -451,7 +451,7 @@ async function parseExcel(type, buffer) {
 let forceReload = false;
 const fileSig = {};
 function dataKnown(kind) {
-  return kind === 'exp' ? S.exp.length > 0 : kind === 'inv' ? (S.inv.length > 0 || S.pen.length > 0 || S.docs.length > 0) : kind === 'ins' ? !!S.ins : kind === 'mort' ? !!S.mort : kind === 'salcp' ? (S.salCpLoaded || !!salMap() || S.cp.length > 0) : false;
+  return kind === 'exp' ? S.exp.length > 0 : kind === 'inv' ? (S.inv.length > 0 || S.pen.length > 0 || S.docs.length > 0) : kind === 'ins' ? !!S.ins : kind === 'mort' ? !!S.mort : kind === 'salcp' ? (S.salCpLoaded && (!!salMap() || S.salCpRows.length > 0)) : false;
 }
 let acctEmail = ls('acct') || '';
 function fixDriveUrl(u) {
@@ -530,11 +530,15 @@ async function load() {
 
       let renderedEarly = false;
       const applyExpData = d => {
-        S.exp = d.exp; S.mon = d.mon; S.cp = d.cp; S.bud = d.bud || {};
-        if (d.sal && Object.keys(d.sal).length) {
-          S.sal = d.sal; S.salAt = Date.now();
-          saveSalTplLocal();
-          syncSalSvWithSheet();
+        const hasSalCp = S.salCpLoaded || (salMap() && salMap().layout === 'vert2026');
+        S.exp = d.exp; S.mon = d.mon; S.bud = d.bud || {};
+        if (!hasSalCp) {
+          S.cp = d.cp;
+          if (d.sal && Object.keys(d.sal).length) {
+            S.sal = d.sal; S.salAt = Date.now();
+            saveSalTplLocal();
+            syncSalSvWithSheet();
+          }
         }
         S.err = ''; S.scopeErr = false;
         const allYms = S.exp.map(e => e.ym);
@@ -587,7 +591,7 @@ async function load() {
         if (/לא נמצא|מבנה/.test(msgMort)) S.mort = null;
       }
 
-      if (salCpRes.status === 'fulfilled' && salCpRes.value.unchanged) { S.salCpErr = ''; }
+      if (salCpRes.status === 'fulfilled' && salCpRes.value.unchanged) { S.salCpLoaded = true; S.salCpErr = ''; }
       else if (salCpRes.status === 'fulfilled') {
         applySalCpData(salCpRes.value);
         S.salCpErr = '';
@@ -609,7 +613,7 @@ async function load() {
       if (S.inv.length) quotes();
       if (window._shopSync) window._shopSync('pull', true);
       if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive();
-      else syncSalDrive('pull');
+      else if (!S.salCpLoaded) syncSalDrive('pull');
     } catch (e) {
       S.syncing = false;
       if ((e.code === 401 || /פג/.test(e.message)) && !S.rt2) {
@@ -2932,7 +2936,7 @@ function salCalc(ov) {
 
 function salMap() {
   const C = S.sal; if (!C) return null;
-  if (C.B4 && C.B8 && C.B34 && C.B40) {
+  if (C.B4 && C.A8 && C.B34 && C.B40) {
     const shMain = [8, 9, 10, 11, 12, 13, 14]
       .map(r => ({ n: String((C['A' + r] && C['A' + r].v) || '').trim(), cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'shift' }))
       .filter(s => s.n);
@@ -3180,7 +3184,10 @@ async function syncSalDrive(mode = 'pull') {
 }
 
 function sl() {
-  const M = salMap(); if (!M) return `<div class="card"><p>לא נמצא מחשבון השכר בגיליון ראשי של קובץ ההוצאות.${S.exp.length ? '' : ' סנכרן עם הדרייב פעם אחת לשמירה קבועה במכשיר.'}</p></div>`;
+  const M = salMap(); if (!M) {
+    const errTxt = S.salCpErr ? esc(S.salCpErr) : `לא נמצא מחשבון השכר בקובץ ${esc(APP_CONFIG.salCpFileName)}.${S.exp.length ? '' : ' סנכרן עם הדרייב פעם אחת לשמירה קבועה במכשיר.'}`;
+    return `<div class="card"><p>${errTxt}</p><button class="go" data-sync style="margin-top:10px">סנכרן עכשיו</button></div>`;
+  }
   const base = salCalc({}), bi = getSalBaseInfo(M, base), w0 = bi.w0;
   ensureSalSv(M, bi);
   const ov = { [M.wage]: +sv.w || w0 }; M.sh.forEach((s, k) => ov[s.cA] = sv.c[k]);
@@ -3191,7 +3198,7 @@ function sl() {
     exTot = exSh.reduce((sum, s) => sum + g(s.tA), 0),
     mg = M.sh.map((s, k) => salCalc({ ...ov, [s.cA]: sv.c[k] + 1 })(M.net) - n);
   const shRow = (s, k) => `<div class="row" style="align-items:center;padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(s.n)}</b><div class="mut">${fmt(g(s.rA))} ${s.n.includes('כוננות') ? 'לכוננות' : 'למשמרת'} · נטו נוסף ${fmt(mg[k])}</div></div><div class="stp"><button class="chip2" data-sc="${k}:-1">−</button><b>${sv.c[k]}</b><button class="chip2" data-sc="${k}:1">+</button></div><b style="min-width:72px;text-align:end">${fmt(g(s.tA))}</b></div>`;
-  return [`<div class="sl-float" id="slf" data-up-top><span style="font-size:13px;font-weight:700">נטו חזוי: <b class="pos" style="font-size:15px">${fmt(n)}</b></span>${Math.abs(diff) >= 1 ? `<span class="chip ${diff < 0 ? 'bad' : ''}" style="padding:2px 9px;font-size:11.5px">${diff > 0 ? '+' : ''}${fmt(diff)}</span>` : `<span class="mut" style="font-size:11.5px">${cnt} משמרות${exCnt ? ` · ${exCnt} כוננויות` : ''}</span>`}</div>`,
+  return [`${S.salCpErr ? `<div class="bn"><span>${esc(S.salCpErr)}</span><button data-sync>סנכרן</button></div>` : ''}<div class="sl-float" id="slf" data-up-top><span style="font-size:13px;font-weight:700">נטו חזוי: <b class="pos" style="font-size:15px">${fmt(n)}</b></span>${Math.abs(diff) >= 1 ? `<span class="chip ${diff < 0 ? 'bad' : ''}" style="padding:2px 9px;font-size:11.5px">${diff > 0 ? '+' : ''}${fmt(diff)}</span>` : `<span class="mut" style="font-size:11.5px">${cnt} משמרות${exCnt ? ` · ${exCnt} כוננויות` : ''}</span>`}</div>`,
   `<div class="card hg pw-sal-hero"><div class="lb">מחשבון שכר וסימולטור משמרות</div><div class="lb">שכר נטו חזוי</div><div class="big">${fmt(n)}</div><span class="chip">${fmt(gr)} ברוטו</span><div class="row s" style="margin-top:10px"><span class="lb">בקובץ האקסל כרגע</span><b>${fmt(n0)}</b></div></div>`,
   `<div class="card"><h2>משמרות החודש</h2><span class="lb">נשמר אוטומטית גם באופליין ומגובה ברקע · לא משנה את האקסל</span>${mainSh.map((s, k) => shRow(s, k)).join('')}${exSh.length ? `<div class="lb" style="margin-top:12px;margin-bottom:4px">כוננויות ושבת לילה</div>${exSh.map((s, j) => shRow(s, M.mainCount + j)).join('')}` : ''}
   <div class="row" style="align-items:center;margin-top:8px"><span class="lb">שכר לשעה</span><input type="number" step="0.01" data-sw value="${ov[M.wage]}"></div><button class="chip2" data-sreset style="margin-top:8px">אפס לערכי האקסל</button></div>`,
@@ -3372,7 +3379,7 @@ try { salCpDriveMeta = JSON.parse(ls(SALCP_META_KEY) || 'null') || null; } catch
 if (ls(SALCP_DIRTY_KEY) === '1') salCpPendingPush = true;
 
 async function findFolderByName(name, parentId = '') {
-  const safe = String(name || '').replace(/'/g, "\'");
+  const safe = String(name || '').replace(/'/g, "\\'");
   let q = `name='${safe}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
   if (parentId) q += ` and '${parentId}' in parents`;
   const res = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true&q=' + encodeURIComponent(q));
@@ -3397,29 +3404,44 @@ async function resolveFinanceFolderId(allowCreate = false) {
   return created && created.id ? created.id : '';
 }
 
+async function findSalCpDriveFile(finFolderId) {
+  const rawName = String(APP_CONFIG.salCpFileName || 'שכר_וקופונים.xlsx');
+  const baseName = rawName.replace(/\.[^.]+$/, '');
+  const safeFile = rawName.replace(/'/g, "\\'");
+  const safeBase = baseName.replace(/'/g, "\\'");
+  const fields = 'files(id,name,mimeType,parents,modifiedTime,md5Checksum)';
+  const queries = [];
+  if (finFolderId) {
+    queries.push(`name='${safeFile}' and trashed=false and mimeType!='application/vnd.google-apps.folder' and '${finFolderId}' in parents`);
+    queries.push(`name contains '${safeBase}' and trashed=false and mimeType!='application/vnd.google-apps.folder' and '${finFolderId}' in parents`);
+  }
+  queries.push(`name='${safeFile}' and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
+  queries.push(`name contains '${safeBase}' and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
+  for (const q of queries) {
+    const listRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=' + encodeURIComponent(fields) + '&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=' + encodeURIComponent('modifiedTime desc') + '&q=' + encodeURIComponent(q));
+    const l = await listRes.json();
+    if (l.error) { const e = new Error(l.error.message || 'שגיאת Google Drive'); e.code = l.error.code; throw e; }
+    if (l.files && l.files.length) return l.files[0];
+  }
+  return null;
+}
+
 async function getSalCpBuffer(kind = 'salcp') {
   const finFolderId = await resolveFinanceFolderId(false);
-  const safeFile = APP_CONFIG.salCpFileName.replace(/'/g, "\'");
-  let q = `name='${safeFile}' and trashed=false and mimeType!='application/vnd.google-apps.folder'`;
-  if (finFolderId) q += ` and '${finFolderId}' in parents`;
-  let listRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=files(id,name,parents,modifiedTime,md5Checksum)&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=' + encodeURIComponent('modifiedTime desc') + '&q=' + encodeURIComponent(q));
-  let l = await listRes.json();
-  if (l.error) { const e = new Error(l.error.message || 'שגיאת Google Drive'); e.code = l.error.code; throw e; }
-  if ((!l.files || !l.files.length) && finFolderId) {
-    const qAll = `name='${safeFile}' and trashed=false and mimeType!='application/vnd.google-apps.folder'`;
-    listRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=files(id,name,parents,modifiedTime,md5Checksum)&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=' + encodeURIComponent('modifiedTime desc') + '&q=' + encodeURIComponent(qAll));
-    l = await listRes.json();
-  }
-  if (!l.files || !l.files.length) throw new Error('לא נמצא קובץ ' + APP_CONFIG.salCpFileName + ' בתיקיית ' + APP_CONFIG.receiptsRootFolder + '/' + APP_CONFIG.financeSubFolder);
-  const f0 = l.files[0];
-  salCpDriveMeta = { fileId: f0.id, folderId: finFolderId || (f0.parents && f0.parents[0]) || '' };
+  const f0 = await findSalCpDriveFile(finFolderId);
+  if (!f0) throw new Error('לא נמצא קובץ ' + APP_CONFIG.salCpFileName + ' בתיקיית ' + APP_CONFIG.receiptsRootFolder + '/' + APP_CONFIG.financeSubFolder);
+  salCpDriveMeta = { fileId: f0.id, mimeType: f0.mimeType || '', folderId: finFolderId || (f0.parents && f0.parents[0]) || '' };
   ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
   if (kind) {
     const sig = 'p2|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null;
     fileSig[kind] = sig;
   }
-  const mediaRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files/' + f0.id + '?alt=media&supportsAllDrives=true');
+  const isGS = f0.mimeType === 'application/vnd.google-apps.spreadsheet';
+  const dlUrl = isGS
+    ? 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '/export?mimeType=' + encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') + '&supportsAllDrives=true'
+    : 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '?alt=media&supportsAllDrives=true';
+  const mediaRes = await driveFetchWithRetry(dlUrl);
   if (!mediaRes.ok) throw new Error('שגיאה בהורדת ' + APP_CONFIG.salCpFileName + ' (' + mediaRes.status + ')');
   return mediaRes.arrayBuffer();
 }
@@ -3428,7 +3450,8 @@ function parseSalCpBuffer(buffer) {
   if (typeof XLSX === 'undefined') throw new Error('ספריית האקסל עדיין נטענת');
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
   const sal = {};
-  const sws = wb.Sheets['מחשבון שכר'];
+  const swsName = wb.SheetNames.find(n => n.trim() === 'מחשבון שכר') || wb.SheetNames.find(n => n.includes('מחשבון שכר'));
+  const sws = swsName ? wb.Sheets[swsName] : null;
   if (sws) {
     for (let r = 1; r <= 42; r++) {
       for (const col of ['A', 'B', 'C', 'D', 'E']) {
@@ -3439,7 +3462,9 @@ function parseSalCpBuffer(buffer) {
       }
     }
   }
-  const cws = wb.Sheets['קופונים'];
+  const cwsName = wb.SheetNames.find(n => n.trim() === 'קופונים') || wb.SheetNames.find(n => n.includes('קופונים'));
+  const cws = cwsName ? wb.Sheets[cwsName] : null;
+  if (!sws && !cws) throw new Error('לא נמצאו גיליונות מחשבון שכר או קופונים בקובץ ' + APP_CONFIG.salCpFileName);
   const allRows = [];
   const activeCp = [];
   if (cws) {
@@ -3579,7 +3604,7 @@ function buildSalCpWorkbookBytes() {
     [8, 'משמרת בוקר', 'IF(SUM(B8:B14)+B22>=6,8.4,8)'],
     [9, 'משמרת ערב', '10.8'],
     [10, 'משמרת לילה', '12'],
-    [11, 'שישי בוקר', 'IF(SUM(B8:B13)+B17>=6,8.8,8)'],
+    [11, 'שישי בוקר', 'IF(SUM(B8:B14)+B22>=6,8.8,8)'],
     [12, 'שישי ערב', '13.6'],
     [13, 'שבת בוקר / שישי לילה', '16'],
     [14, 'שבת ערב', '15']
@@ -3704,14 +3729,8 @@ async function syncSalCpToDrive() {
     let fileId = salCpDriveMeta && salCpDriveMeta.fileId;
     if (!fileId) {
       const finFolderId = await resolveFinanceFolderId(true);
-      const safeFile = APP_CONFIG.salCpFileName.replace(/'/g, "\'");
-      let q = `name='${safeFile}' and trashed=false and mimeType!='application/vnd.google-apps.folder'`;
-      if (finFolderId) q += ` and '${finFolderId}' in parents`;
-      const res = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=files(id,parents)&supportsAllDrives=true&includeItemsFromAllDrives=true&q=' + encodeURIComponent(q));
-      if (res.ok) {
-        const j = await res.json();
-        if (j.files && j.files[0]) fileId = j.files[0].id;
-      }
+      const found = await findSalCpDriveFile(finFolderId);
+      if (found) fileId = found.id;
       if (!fileId) {
         const bytes = buildSalCpWorkbookBytes();
         if (!bytes) return false;
@@ -3719,19 +3738,11 @@ async function syncSalCpToDrive() {
         const meta = { name: APP_CONFIG.salCpFileName, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
         if (finFolderId) meta.parents = [finFolderId];
         const bodyBlob = new Blob([
-          `--${boundary}
-Content-Type: application/json; charset=UTF-8
-
-`,
+          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
           JSON.stringify(meta),
-          `
---${boundary}
-Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-
-`,
+          `\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
           bytes,
-          `
---${boundary}--`
+          `\r\n--${boundary}--`
         ], { type: `multipart/related; boundary=${boundary}` });
         const cRes = await driveFetchWithRetry('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,md5Checksum,modifiedTime', {
           method: 'POST',
@@ -3759,6 +3770,7 @@ Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
       headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
       body: bytes
     });
+    if (uRes.status === 404) { salCpDriveMeta = null; ls(SALCP_META_KEY, null); return false; }
     if (!uRes.ok) return false;
     const updMeta = await uRes.json().catch(() => ({}));
     salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId };
@@ -4556,7 +4568,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.od) openDoc(decodeURIComponent(b.dataset.od), decodeURIComponent(b.dataset.op || ''));
   if (b.dataset.r) { vib(6); S.pv.dr = { r: decodeURIComponent(b.dataset.r), k: b.dataset.k, p: b.dataset.p === '' ? null : +b.dataset.p }; draw(); toDr() }
   if ('fl' in b.dataset) loadFiles();
-  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); draw(true); } }).catch(() => {}); } }
+  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
   if ('dcf' in b.dataset) { vib(6); S.dcf = decodeURIComponent(b.dataset.dcf); draw() }
   if (b.dataset.l) open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener');
 
@@ -4755,7 +4767,7 @@ window._onShopLoaded = () => {
     if (document.visibilityState == 'visible' && navigator.onLine !== false) {
       if (ls('rt')) { let t; try { t = JSON.parse(ls('tok')) } catch (e) { } if (!t || t.e < Date.now()) refresh().then(ok => ok && load()) }
       if (S.tab === 'shop' && window._shopSync) window._shopSync('pull', true);
-      if (S.tab === 'more' && S.sub === 'sl') syncSalDrive('pull');
+      if (S.tab === 'more' && S.sub === 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (!S.salCpLoaded) syncSalDrive('pull'); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); S.salCpErr = ''; draw(true); } }).catch(() => {}); }
     }
   });
 })();
