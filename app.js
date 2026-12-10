@@ -391,7 +391,7 @@ function parseExpWb(wb) {
       if (mInc > 0 || mAmt > 0) monMap[ym] = (monMap[ym] || 0) + Math.max(0, mInc);
     }
     const cpAmt = typeof x[cj + 1] === 'number' ? x[cj + 1] : num(x[cj + 1]);
-    if (!S.salCpLoaded && x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
+    if (x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
   });
   const mon = Object.entries(monMap).map(([ym, inc]) => ({ ym: +ym, inc })).sort((a, b) => a.ym - b.ym);
   const extra = extractExtra(wb);
@@ -712,7 +712,7 @@ function trendsCard(ys, i) {
     return `<div class="tr-row"><span class="ci" style="width:36px;height:36px;font-size:17px;border-radius:12px;background:${col}1c">${ico(it.c)}</span><div class="tr-info"><b>${esc(it.c)}</b><small>${desc}</small></div>${sparkSvg(it.ser, col)}</div>`;
   }).join('')}</div></div>`;
 }
-const monInc = y => T(S.mon.filter(x => x.ym == y), 'inc');
+const monInc = y => { const v = T(S.mon.filter(x => x.ym == y), 'inc'); if (v > 0) return v; if (y == ymOf(new Date())) { const s = calcSalNet(); if (s > 0) return s; } return 0; };
 function cashflowCard(ys, i) {
   const sy = y => T(S.exp.filter(e => e.ym == y), 'a'),
     l6 = ys.slice(Math.max(0, i - 5), i + 1), wi = l6.filter(y => monInc(y) > 0), avgInc = wi.length ? T(wi.map(y => ({ a: monInc(y) })), 'a') / wi.length : 0,

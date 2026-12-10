@@ -1,4 +1,4 @@
-const C = 'money-v35';
+const C = 'money-v36';
 const CORE_ASSETS = [
   './',
   'index.html',
@@ -46,7 +46,7 @@ self.addEventListener('fetch', e => {
       try {
         // network-first, but fall back to cache if the network is slow (flaky connections)
         const res = await Promise.race([
-          fetch(e.request),
+          fetch(e.request, { cache: 'no-cache' }),
           new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))
         ]);
         if (res && res.status === 200) {
