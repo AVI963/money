@@ -91,8 +91,61 @@ function toMonthYm(v) {
   return d ? ymOf(d) : 0;
 }
 
+function fev(f, get) {
+  const T = String(f || '').replace(/^=/, '').match(/"[^"]*"|\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|(?:\d+\.?\d*|\.\d+)%?|[A-Z][A-Z0-9._]*(?=\()|\bTRUE\b|\bFALSE\b|<=|>=|<>|[-+*\/^(),<>=]/gi) || []; let i = 0;
+  const cn = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26) } return s }, cc = s => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0),
+    ref = s => { const [a, b] = s.replace(/\$/g, '').toUpperCase().split(':'), p = x => [cc(x.match(/[A-Z]+/)[0]), +x.match(/\d+/)[0]], A1 = p(a), B1 = b ? p(b) : A1, o = []; for (let r = A1[1]; r <= B1[1]; r++)for (let c = A1[0]; c <= B1[0]; c++)o.push(get(cn(c) + r)); return o };
+  let E, A, M, P, U, V;
+  E = () => { const a = A(), o = T[i]; if (['<', '<=', '>', '>=', '=', '<>'].includes(o)) { i++; const b = A(); return o == '<' ? a < b : o == '<=' ? a <= b : o == '>' ? a > b : o == '>=' ? a >= b : o == '=' ? a == b : a != b } return a };
+  A = () => { let a = M(); while (T[i] == '+' || T[i] == '-') { const o = T[i++], b = M(); a = o == '+' ? (+a || 0) + (+b || 0) : (+a || 0) - (+b || 0) } return a };
+  M = () => { let a = P(); while (T[i] == '*' || T[i] == '/') { const o = T[i++], b = P(); a = o == '*' ? (+a || 0) * (+b || 0) : ((+b || 0) ? (+a || 0) / (+b || 0) : 0) } return a };
+  P = () => { let a = U(); while (T[i] == '^') { i++; a = Math.pow(+a || 0, +U() || 0) } return a };
+  U = () => T[i] == '-' ? (i++, -(+U() || 0)) : T[i] == '+' ? (i++, +(+U() || 0)) : V();
+  V = () => {
+    const t = T[i++]; if (!t) return 0; if (t == '(') { const v = E(); if (T[i] == ')') i++; return v }
+    if (t.startsWith('"')) return t.slice(1, -1);
+    if (/^(?:TRUE|FALSE)$/i.test(t)) return t.toUpperCase() === 'TRUE';
+    if (/^\d|^\./.test(t)) return t.endsWith('%') ? parseFloat(t) / 100 : parseFloat(t);
+    if (T[i] == '(' && /^[A-Z][A-Z0-9._]*$/i.test(t)) {
+      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()) } while (T[i] == ',') } if (T[i] == ')') i++; const n = t.toUpperCase(), fl = args.flat().map(x => +x || 0);
+      if (n == 'SUM') return fl.reduce((s, x) => s + x, 0);
+      if (n == 'AVERAGE') return fl.length ? fl.reduce((s, x) => s + x, 0) / fl.length : 0;
+      if (n == 'MAX') return fl.length ? Math.max(...fl) : 0;
+      if (n == 'MIN') return fl.length ? Math.min(...fl) : 0;
+      if (n == 'IF') return args[0] ? args[1] : (args[2] ?? 0);
+      if (n == 'IFS') { for (let j = 0; j < args.length - 1; j += 2) if (args[j]) return args[j + 1]; return 0 }
+      if (n == 'AND') return args.flat().every(Boolean);
+      if (n == 'OR') return args.flat().some(Boolean);
+      if (n == 'NOT') return !args[0];
+      if (n == 'XOR') return args.flat().filter(Boolean).length % 2 === 1;
+      if (n == 'IFERROR') return Number.isFinite(+args[0]) && args[0] !== '' ? args[0] : (args[1] ?? 0);
+      if (n == 'ABS') return Math.abs(+args[0] || 0);
+      if (n == 'INT') return Math.floor(+args[0] || 0);
+      if (n == 'TRUNC') return Math.trunc(+args[0] || 0);
+      if (n == 'SIGN') return Math.sign(+args[0] || 0);
+      if (n == 'ROUND') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.round(Math.abs(v) * f10) / f10 }
+      if (n == 'ROUNDUP') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.ceil(Math.abs(v) * f10) / f10 }
+      if (n == 'ROUNDDOWN') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.floor(Math.abs(v) * f10) / f10 }
+      if (n == 'FLOOR' || n == 'FLOOR.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.floor(v / s) * s : 0 }
+      if (n == 'CEILING' || n == 'CEILING.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.ceil(v / s) * s : 0 }
+      if (n == 'MOD') { const a = +args[0] || 0, b = +args[1] || 0; return b ? a - b * Math.floor(a / b) : 0 }
+      if (n == 'POWER') return Math.pow(+args[0] || 0, +args[1] || 0);
+      if (n == 'SQRT') return Math.sqrt(Math.max(0, +args[0] || 0));
+      if (n == 'SUMPRODUCT') { const arrs = args.map(a => Array.isArray(a) ? a : [a]), len = arrs[0] ? arrs[0].length : 0; let s = 0; for (let k = 0; k < len; k++) s += arrs.reduce((p, a) => p * (+a[k] || 0), 1); return s }
+      if (n == 'COUNT') return args.flat().filter(x => typeof x === 'number' && Number.isFinite(x)).length;
+      if (n == 'COUNTA') return args.flat().filter(x => x !== '' && x !== null && x !== undefined).length;
+      if (n == 'ISBLANK') return args[0] === '' || args[0] === null || args[0] === undefined;
+      if (n == 'ISNUMBER') return typeof args[0] === 'number' && Number.isFinite(args[0]);
+      return 0
+    }
+    return t.includes(':') ? ref(t) : get(t.replace(/\$/g, '').toUpperCase())
+  };
+  return E();
+}
+
 function parseExp(wb) {
-  const rows = XLSX.utils.sheet_to_json(wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
+  const ws = wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
   const exp = [], cp = [], bud = {}, sal = {}, monMap = {};
   const gi = (rows[0] || []).findIndex(c => String(c || '').includes('גיפט'));
   const cj = gi >= 0 ? gi : 23;
@@ -111,14 +164,47 @@ function parseExp(wb) {
   if (dtCol < 0 || dtCol >= incCol) dtCol = 9;
   if (amtCol < 0 || amtCol === dtCol || amtCol === incCol) amtCol = dtCol === 9 ? 11 : dtCol + 2;
 
-  rows.slice(1).forEach(x => {
+  const wNum = v => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    if (v === null || v === undefined || v === '') return 0;
+    const n = parseFloat(String(v).replace(/,/g, '').replace(/[^\d.\-+eE]/g, '').trim());
+    return Number.isFinite(n) ? n : 0;
+  };
+  const colS = n => { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const cellCache = {}, vis = new Set();
+  const getWsVal = addr => {
+    if (addr in cellCache) return cellCache[addr];
+    if (vis.has(addr) || !ws) return 0;
+    const c = ws[addr];
+    if (!c) return 0;
+    if (typeof c.v === 'number' && Number.isFinite(c.v)) return (cellCache[addr] = c.v);
+    if (c.f) {
+      vis.add(addr);
+      const v = fev(c.f, getWsVal);
+      vis.delete(addr);
+      const out = typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'boolean' ? +v : wNum(v));
+      return (cellCache[addr] = out);
+    }
+    return (cellCache[addr] = wNum(c.v));
+  };
+  const readNumCell = (row, colIdx, rowNum) => {
+    const raw = row[colIdx];
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (raw !== undefined && raw !== null && raw !== '') {
+      const p = wNum(raw);
+      if (p) return p;
+    }
+    if (ws) {
+      const addr = colS(colIdx) + rowNum;
+      const c = ws[addr];
+      if (c && c.f) return getWsVal(addr);
+      if (c && c.w) return wNum(c.w);
+    }
+    return 0;
+  };
+
+  rows.slice(1).forEach((x, idx) => {
     if (!x) return;
-    const wNum = v => {
-      if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-      if (v === null || v === undefined || v === '') return 0;
-      const n = parseFloat(String(v).replace(/,/g, '').replace(/[^\d.\-+eE]/g, '').trim());
-      return Number.isFinite(n) ? n : 0;
-    };
     const wAmt = wNum(x[1]);
     const wDt = wDate(x[4]);
     const wCat = String(x[2] || '').trim();
@@ -136,12 +222,14 @@ function parseExp(wb) {
     }
     const ym = toMonthYm(x[dtCol]);
     if (ym) {
-      const mAmt = wNum(x[amtCol]);
-      const mInc = wNum(x[incCol]);
+      const rowNum = idx + 2;
+      const mAmt = readNumCell(x, amtCol, rowNum);
+      const mInc = readNumCell(x, incCol, rowNum);
       if (mInc > 0 || mAmt > 0) monMap[ym] = (monMap[ym] || 0) + Math.max(0, mInc);
     }
-    if (x[cj] && typeof x[cj + 1] === 'number' && !String(x[cj]).startsWith('סה')) {
-      cp.push({ n: String(x[cj]), a: x[cj + 1], c: String(x[cj + 2] || '') });
+    const cpAmt = typeof x[cj + 1] === 'number' ? x[cj + 1] : wNum(x[cj + 1]);
+    if (x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) {
+      cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
     }
   });
   const mon = Object.entries(monMap).map(([ym, inc]) => ({ ym: +ym, inc })).sort((a, b) => a.ym - b.ym);
@@ -153,7 +241,6 @@ function parseExp(wb) {
     });
   }
 
-  const ws = wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]];
   if (ws) {
     for (let r = 35; r <= 95; r++) {
       for (const l of 'KLMNOPQR') {

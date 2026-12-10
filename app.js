@@ -451,7 +451,7 @@ async function parseExcel(type, buffer) {
 let forceReload = false;
 const fileSig = {};
 function dataKnown(kind) {
-  return kind === 'exp' ? S.exp.length > 0 : kind === 'inv' ? (S.inv.length > 0 || S.pen.length > 0 || S.docs.length > 0) : kind === 'ins' ? !!S.ins : kind === 'mort' ? !!S.mort : kind === 'salcp' ? (S.salCpLoaded && (!!salMap() || S.salCpRows.length > 0)) : false;
+  return kind === 'exp' ? S.exp.length > 0 : kind === 'inv' ? (S.inv.length > 0 || S.pen.length > 0 || S.docs.length > 0) : kind === 'ins' ? !!S.ins : kind === 'mort' ? !!S.mort : kind === 'salcp' ? (S.salCpLoaded && !!salMap()) : false;
 }
 let acctEmail = ls('acct') || '';
 function fixDriveUrl(u) {
@@ -488,7 +488,7 @@ async function getFileBuffer(name, kind) {
   }
   if (!l.files || !l.files.length) throw new Error('לא נמצא בדרייב קובץ ששמו כולל: ' + name);
   if (kind) {
-    const f0 = l.files[0], sig = 'p2|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const f0 = l.files[0], sig = 'p3|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null; /* unchanged: skip download + parse */
     fileSig[kind] = sig;
   }
@@ -3433,7 +3433,7 @@ async function getSalCpBuffer(kind = 'salcp') {
   salCpDriveMeta = { fileId: f0.id, mimeType: f0.mimeType || '', folderId: finFolderId || (f0.parents && f0.parents[0]) || '' };
   ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
   if (kind) {
-    const sig = 'p2|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const sig = 'p3|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null;
     fileSig[kind] = sig;
   }
@@ -3464,7 +3464,7 @@ function parseSalCpBuffer(buffer) {
   }
   const cwsName = wb.SheetNames.find(n => n.trim() === 'קופונים') || wb.SheetNames.find(n => n.includes('קופונים'));
   const cws = cwsName ? wb.Sheets[cwsName] : null;
-  if (!sws && !cws) throw new Error('לא נמצאו גיליונות מחשבון שכר או קופונים בקובץ ' + APP_CONFIG.salCpFileName);
+  if (!sws || !Object.keys(sal).length) throw new Error('לא נמצא גיליון "מחשבון שכר" תקין בקובץ ' + APP_CONFIG.salCpFileName + ' (נמצאו: ' + (wb.SheetNames || []).join(', ') + ')');
   const allRows = [];
   const activeCp = [];
   if (cws) {
@@ -3755,7 +3755,7 @@ async function syncSalCpToDrive() {
         salCpDriveMeta = { fileId, folderId: finFolderId || '' };
         ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
         if (created.md5Checksum || created.modifiedTime) {
-          ls('fm_salcp', 'p2|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
+          ls('fm_salcp', 'p3|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
         }
         salCpPendingPush = false;
         ls(SALCP_DIRTY_KEY, null);
@@ -3776,7 +3776,7 @@ async function syncSalCpToDrive() {
     salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId };
     ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
     if (updMeta && (updMeta.md5Checksum || updMeta.modifiedTime)) {
-      ls('fm_salcp', 'p2|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
+      ls('fm_salcp', 'p3|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
     }
     salCpPendingPush = false;
     ls(SALCP_DIRTY_KEY, null);
