@@ -73,6 +73,8 @@ function toMonthYm(v, fallbackYr = 0) {
   if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[1] * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/);
   if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[3] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{2})$/);
+  if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return (2000 + +m[3]) * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{4})$/);
   if (m) { const mo = +m[1]; if (mo >= 1 && mo <= 12) return +m[2] * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{2})$/);
@@ -312,7 +314,7 @@ function fev(f, get, getSheet) {
 function parseExp(wb) {
   const mainName = wb.Sheets['ראשי'] ? 'ראשי' : wb.SheetNames[0];
   const ws = wb.Sheets[mainName];
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, range: 0 });
   const exp = [], cp = [], monMap = {};
   const wNum = v => {
     if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
@@ -414,7 +416,7 @@ function parseExp(wb) {
       const txt = String(r[c] || '').trim();
       if (!txt) continue;
       if (/חודש|תאריך|תקופה/.test(txt)) dtCands.add(c);
-      if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) incCands.add(c);
+      if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) incCands.add(c);
     }
   }
   let bestMap = null, bestIncCount = -1, bestYmCount = -1;
@@ -452,15 +454,15 @@ function parseExp(wb) {
     for (const shName of wb.SheetNames) {
       if (shName === mainName) continue;
       const sws = wb.Sheets[shName];
-      const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true });
+      const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true, range: 0 });
       let sDt = -1, sInc = -1;
-      for (let hr = 0; hr < Math.min(5, sRows.length); hr++) {
+      for (let hr = 0; hr < Math.min(12, sRows.length); hr++) {
         const r = sRows[hr] || [];
         for (let c = 0; c < r.length; c++) {
           const txt = String(r[c] || '').trim();
           if (!txt) continue;
           if (sDt < 0 && /חודש|תאריך|תקופה/.test(txt)) sDt = c;
-          if (sInc < 0 && /הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) sInc = c;
+          if (sInc < 0 && /הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) sInc = c;
         }
       }
       if (sDt >= 0 && sInc >= 0 && sDt !== sInc) {

@@ -327,6 +327,8 @@ function toMonthYm(v, fallbackYr = 0) {
   if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[1] * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/);
   if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[3] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{2})$/);
+  if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return (2000 + +m[3]) * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{4})$/);
   if (m) { const mo = +m[1]; if (mo >= 1 && mo <= 12) return +m[2] * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{2})$/);
@@ -348,7 +350,7 @@ function toMonthYm(v, fallbackYr = 0) {
 function parseExpWb(wb) {
   const mainName = wb.Sheets['ראשי'] ? 'ראשי' : wb.SheetNames[0];
   const ws = wb.Sheets[mainName];
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, range: 0 });
   const exp = [], cp = [], monMap = {};
   const wNum = v => {
     if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
@@ -450,7 +452,7 @@ function parseExpWb(wb) {
       const txt = String(r[c] || '').trim();
       if (!txt) continue;
       if (/חודש|תאריך|תקופה/.test(txt)) dtCands.add(c);
-      if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) incCands.add(c);
+      if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) incCands.add(c);
     }
   }
   let bestMap = null, bestIncCount = -1, bestYmCount = -1;
@@ -488,15 +490,15 @@ function parseExpWb(wb) {
     for (const shName of wb.SheetNames) {
       if (shName === mainName) continue;
       const sws = wb.Sheets[shName];
-      const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true });
+      const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true, range: 0 });
       let sDt = -1, sInc = -1;
-      for (let hr = 0; hr < Math.min(5, sRows.length); hr++) {
+      for (let hr = 0; hr < Math.min(12, sRows.length); hr++) {
         const r = sRows[hr] || [];
         for (let c = 0; c < r.length; c++) {
           const txt = String(r[c] || '').trim();
           if (!txt) continue;
           if (sDt < 0 && /חודש|תאריך|תקופה/.test(txt)) sDt = c;
-          if (sInc < 0 && /הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא/.test(txt)) sInc = c;
+          if (sInc < 0 && /הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) sInc = c;
         }
       }
       if (sDt >= 0 && sInc >= 0 && sDt !== sInc) {
@@ -606,7 +608,7 @@ async function getFileBuffer(name, kind) {
   }
   if (!l.files || !l.files.length) throw new Error('לא נמצא בדרייב קובץ ששמו כולל: ' + name);
   if (kind) {
-    const f0 = l.files[0], sig = 'p3|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const f0 = l.files[0], sig = 'p5|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null; /* unchanged: skip download + parse */
     fileSig[kind] = sig;
   }
@@ -836,7 +838,7 @@ function trendsCard(ys, i) {
     return `<div class="tr-row"><span class="ci" style="width:36px;height:36px;font-size:17px;border-radius:12px;background:${col}1c">${ico(it.c)}</span><div class="tr-info"><b>${esc(it.c)}</b><small>${desc}</small></div>${sparkSvg(it.ser, col)}</div>`;
   }).join('')}</div></div>`;
 }
-const monInc = y => { const v = T(S.mon.filter(x => x.ym == y), 'inc'); if (v > 0) return v; if (y == ymOf(new Date())) { const s = calcSalNet(); if (s > 0) return s; } return 0; };
+const monInc = y => T(S.mon.filter(x => x.ym == y), 'inc');
 function cashflowCard(ys, i) {
   const sy = y => T(S.exp.filter(e => e.ym == y), 'a'),
     l6 = ys.slice(Math.max(0, i - 5), i + 1), wi = l6.filter(y => monInc(y) > 0), avgInc = wi.length ? T(wi.map(y => ({ a: monInc(y) })), 'a') / wi.length : 0,
@@ -3855,7 +3857,7 @@ async function getSalCpBuffer(kind = 'salcp') {
   salCpDriveMeta = { fileId: f0.id, mimeType: f0.mimeType || '', folderId: finFolderId || (f0.parents && f0.parents[0]) || '' };
   ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
   if (kind) {
-    const sig = 'p3|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const sig = 'p5|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null;
     fileSig[kind] = sig;
   }
@@ -4179,7 +4181,7 @@ async function syncSalCpToDrive() {
         salCpDriveMeta = { fileId, folderId: finFolderId || '' };
         ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
         if (created.md5Checksum || created.modifiedTime) {
-          ls('fm_salcp', 'p3|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
+          ls('fm_salcp', 'p5|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
         }
         salCpPendingPush = false;
         ls(SALCP_DIRTY_KEY, null);
@@ -4200,7 +4202,7 @@ async function syncSalCpToDrive() {
     salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId };
     ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
     if (updMeta && (updMeta.md5Checksum || updMeta.modifiedTime)) {
-      ls('fm_salcp', 'p3|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
+      ls('fm_salcp', 'p5|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
     }
     salCpPendingPush = false;
     ls(SALCP_DIRTY_KEY, null);
