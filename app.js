@@ -321,61 +321,76 @@ function toMonthYm(v) {
   return d ? ymOf(d) : 0;
 }
 function parseExpWb(wb) {
-  const ws = wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]];
+  const mainName = wb.Sheets['ראשי'] ? 'ראשי' : wb.SheetNames[0];
+  const ws = wb.Sheets[mainName];
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
   const exp = [], cp = [], monMap = {};
+  const wNum = v => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    if (v === null || v === undefined || v === '') return 0;
+    const n = parseFloat(String(v).replace(/,/g, '').replace(/[^\d.\-+eE]/g, '').trim());
+    return Number.isFinite(n) ? n : 0;
+  };
   const gi = (rows[0] || []).findIndex(c => String(c || '').includes('גיפט')), cj = gi >= 0 ? gi : 23;
-  let incCol = -1, dtCol = -1, amtCol = -1;
-  for (let hr = 0; hr < Math.min(3, rows.length); hr++) {
-    const r = rows[hr] || [];
-    for (let c = 6; c < Math.min(r.length, cj); c++) {
-      const txt = String(r[c] || '').trim();
-      if (!txt) continue;
-      if (incCol < 0 && /הכנס|משכור/.test(txt) && !/ממוצע|יעד/.test(txt)) incCol = c;
-      else if (dtCol < 0 && /חודש|תאריך/.test(txt)) dtCol = c;
-      else if (amtCol < 0 && /הוצא/.test(txt) && !/ממוצע|יעד/.test(txt)) amtCol = c;
-    }
-  }
-  if (incCol < 0) incCol = 13;
-  if (dtCol < 0 || dtCol >= incCol) dtCol = 9;
-  if (amtCol < 0 || amtCol === dtCol || amtCol === incCol) amtCol = dtCol === 9 ? 11 : dtCol + 2;
 
   const colS = n => { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
   const cellCache = {}, vis = new Set();
-  const getWsVal = addr => {
-    if (addr in cellCache) return cellCache[addr];
-    if (vis.has(addr) || !ws) return 0;
-    const c = ws[addr];
+  const getSheetVal = (shName, addr) => {
+    const targetName = shName || mainName;
+    const key = targetName + '!' + addr;
+    if (key in cellCache) return cellCache[key];
+    const targetWs = wb.Sheets[targetName];
+    if (vis.has(key) || !targetWs) return 0;
+    const c = targetWs[addr];
     if (!c) return 0;
-    if (typeof c.v === 'number' && Number.isFinite(c.v)) return (cellCache[addr] = c.v);
-    if (c.f && typeof fev === 'function') {
-      vis.add(addr);
-      const v = fev(c.f, getWsVal);
-      vis.delete(addr);
-      const out = typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'boolean' ? +v : num(v));
-      return (cellCache[addr] = out);
+    if (c.v instanceof Date && !isNaN(+c.v)) {
+      const ser = Math.round((c.v.getTime() - Date.UTC(1899, 11, 30)) / 864e5);
+      return (cellCache[key] = ser);
     }
-    return (cellCache[addr] = num(c.v));
+    if (typeof c.v === 'number' && Number.isFinite(c.v)) return (cellCache[key] = c.v);
+    if (c.f && typeof fev === 'function') {
+      vis.add(key);
+      const v = fev(c.f, a => getSheetVal(targetName, a), (s, a) => getSheetVal(s, a));
+      vis.delete(key);
+      if (typeof v === 'number' && Number.isFinite(v)) return (cellCache[key] = v);
+      if (typeof v === 'boolean') return (cellCache[key] = +v);
+      return (cellCache[key] = typeof v === 'string' ? v : num(v));
+    }
+    if (typeof c.v === 'string') return (cellCache[key] = c.v);
+    return (cellCache[key] = num(c.v));
   };
-  const readNumCell = (row, colIdx, rowNum) => {
-    const raw = row[colIdx];
+  const readNumCell = (targetWs, shName, row, colIdx, rowNum) => {
+    const raw = row ? row[colIdx] : undefined;
     if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
     if (raw !== undefined && raw !== null && raw !== '') {
       const p = num(raw);
       if (p) return p;
     }
-    if (ws) {
+    if (targetWs) {
       const addr = colS(colIdx) + rowNum;
-      const c = ws[addr];
-      if (c && c.f) return getWsVal(addr);
+      const c = targetWs[addr];
+      if (c && c.f) return num(getSheetVal(shName, addr));
       if (c && c.w) return num(c.w);
     }
     return 0;
   };
+  const readYmCell = (targetWs, shName, row, colIdx, rowNum) => {
+    const raw = row ? row[colIdx] : undefined;
+    const ym0 = toMonthYm(raw);
+    if (ym0) return ym0;
+    if (targetWs) {
+      const addr = colS(colIdx) + rowNum;
+      const c = targetWs[addr];
+      if (c && c.v !== undefined) { const ym1 = toMonthYm(c.v); if (ym1) return ym1; }
+      if (c && c.w) { const ym2 = toMonthYm(c.w); if (ym2) return ym2; }
+      if (c && c.f) { const v = getSheetVal(shName, addr); const ym3 = toMonthYm(v); if (ym3) return ym3; }
+    }
+    return 0;
+  };
 
-  rows.slice(1).forEach((x, idx) => {
+  rows.slice(1).forEach(x => {
     if (!x) return;
-    const amt = typeof x[1] === 'number' ? x[1] : num(x[1]);
+    const amt = num(x[1]);
     const dt = toExcelDate(x[4]);
     const cat = String(x[2] || '').trim();
     if (amt > 0 && cat && dt) {
@@ -383,21 +398,84 @@ function parseExpWb(wb) {
       const sheetExcl = /חד[\s-]?פעמי|חריג/.test(`${x[0] || ''} ${x[3] || ''} ${x[5] || ''}`);
       exp.push({ t: String(x[0] || ''), a: amt, c: cat, ym: fd.getFullYear() * 100 + fd.getMonth() + 1, d: fd.getDate(), sheetExcl });
     }
-    const ym = toMonthYm(x[dtCol]);
-    if (ym) {
-      const rowNum = idx + 2;
-      const mAmt = readNumCell(x, amtCol, rowNum);
-      const mInc = readNumCell(x, incCol, rowNum);
-      if (mInc > 0 || mAmt > 0) monMap[ym] = (monMap[ym] || 0) + Math.max(0, mInc);
-    }
     const cpAmt = typeof x[cj + 1] === 'number' ? x[cj + 1] : num(x[cj + 1]);
     if (x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
   });
+
+  // Collect all candidate (dtCol, incCol) pairs in main sheet and pick the one with actual monthly income data
+  const dtCands = new Set([9]), incCands = new Set([13]);
+  for (let hr = 0; hr < Math.min(6, rows.length); hr++) {
+    const r = rows[hr] || [];
+    for (let c = 6; c < r.length; c++) {
+      const txt = String(r[c] || '').trim();
+      if (!txt) continue;
+      if (/חודש|תאריך|תקופה/.test(txt)) dtCands.add(c);
+      if (/הכנס|משכור|נטו/.test(txt) && !/ממוצע|יעד|הוצא/.test(txt)) incCands.add(c);
+    }
+  }
+  let bestMap = null, bestIncCount = -1, bestYmCount = -1;
+  for (const dCol of dtCands) {
+    for (const iCol of incCands) {
+      if (dCol === iCol || iCol < dCol) continue;
+      const curMap = {};
+      let incCount = 0, ymCount = 0;
+      for (let idx = 0; idx < rows.length - 1; idx++) {
+        const x = rows[idx + 1];
+        if (!x) continue;
+        const rowNum = idx + 2;
+        const ym = readYmCell(ws, mainName, x, dCol, rowNum);
+        if (!ym) continue;
+        ymCount++;
+        const mInc = readNumCell(ws, mainName, x, iCol, rowNum);
+        if (mInc > 0) {
+          incCount++;
+          curMap[ym] = (curMap[ym] || 0) + mInc;
+        } else if (!(ym in curMap)) {
+          curMap[ym] = 0;
+        }
+      }
+      if (incCount > bestIncCount || (incCount === bestIncCount && ymCount > bestYmCount)) {
+        bestIncCount = incCount;
+        bestYmCount = ymCount;
+        bestMap = curMap;
+      }
+    }
+  }
+  if (bestMap) Object.assign(monMap, bestMap);
+
+  // Fallback: if no positive income found on main sheet, check dedicated income/salary sheets
+  if (bestIncCount <= 0) {
+    for (const shName of wb.SheetNames) {
+      if (shName === mainName || !/הכנס|משכור|שכר|תזרים/.test(shName)) continue;
+      const sws = wb.Sheets[shName];
+      const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true });
+      let sDt = -1, sInc = -1;
+      for (let hr = 0; hr < Math.min(5, sRows.length); hr++) {
+        const r = sRows[hr] || [];
+        for (let c = 0; c < r.length; c++) {
+          const txt = String(r[c] || '').trim();
+          if (!txt) continue;
+          if (sDt < 0 && /חודש|תאריך|תקופה/.test(txt)) sDt = c;
+          if (sInc < 0 && /הכנס|משכור|נטו|סכום/.test(txt) && !/ממוצע|יעד|הוצא/.test(txt)) sInc = c;
+        }
+      }
+      if (sDt >= 0 && sInc >= 0) {
+        for (let idx = 0; idx < sRows.length - 1; idx++) {
+          const x = sRows[idx + 1];
+          if (!x) continue;
+          const rowNum = idx + 2;
+          const ym = readYmCell(sws, shName, x, sDt, rowNum);
+          const mInc = ym ? readNumCell(sws, shName, x, sInc, rowNum) : 0;
+          if (ym && mInc > 0) monMap[ym] = (monMap[ym] || 0) + mInc;
+        }
+      }
+    }
+  }
+
   const mon = Object.entries(monMap).map(([ym, inc]) => ({ ym: +ym, inc })).sort((a, b) => a.ym - b.ym);
   const extra = extractExtra(wb);
   return { exp, mon, cp, bud: extra.bud, sal: extra.sal };
 }
-
 function parseInvWb(wb) {
   const g = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { cellDates: true }) : [];
   const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
@@ -1291,7 +1369,7 @@ function forecastCard(ys, i) {
   const pm = ys.slice(Math.max(0, i - 5), i + 1);
   if (!pm.length) return '';
   const incYs = pm.filter(y => monInc(y) > 0);
-  const avgInc = incYs.length ? T(S.mon.filter(x => incYs.includes(x.ym)), 'inc') / incYs.length : 0;
+  const avgInc = incYs.length ? incYs.reduce((s, y) => s + monInc(y), 0) / incYs.length : 0;
   const avgExp = T(S.exp.filter(e => pm.includes(e.ym) && !isExcl(e)), 'a') / pm.length;
   const now = new Date(), insFuture = S.ins && Array.isArray(S.ins.pay) ? S.ins.pay.filter(p => p.d > now) : [];
   const ins30 = T(insFuture.slice(0, 1), 'a'), ins60 = T(insFuture.slice(0, 2), 'a'), ins90 = T(insFuture.slice(0, 3), 'a');
@@ -1892,8 +1970,8 @@ function fireDefaults() {
   const closedYs = allYs.filter(y => y < curYm);
   const baseYs = closedYs.length >= 2 ? closedYs.slice(-6) : allYs.slice(-6);
   const avgExp = baseYs.length ? Math.round(T(S.exp.filter(e => baseYs.includes(e.ym) && !isExcl(e)), 'a') / baseYs.length) : 12000;
-  const incYs = S.mon.filter(x => x.inc > 0).map(x => x.ym).sort((a, b) => a - b).slice(-6);
-  const avgInc = incYs.length ? Math.round(T(S.mon.filter(x => incYs.includes(x.ym)), 'inc') / incYs.length) : avgExp;
+  const incYs = allYs.filter(y => monInc(y) > 0).slice(-6);
+  const avgInc = incYs.length ? Math.round(incYs.reduce((s, y) => s + monInc(y), 0) / incYs.length) : (calcSalNet() > 0 ? Math.round(calcSalNet()) : avgExp);
   const estSave = Math.max(1000, Math.round((avgInc - avgExp) / 500) * 500 || 3000);
   return {
     exp: Math.max(3000, Math.round(avgExp / 100) * 100),
@@ -2793,58 +2871,223 @@ function donut(cs, tot) {
   <div class="lg">${seg.map(([c, v, col]) => { const act = sel && sel[0] === c, dim = sel && !act; return `<div class="lg-row ${act ? 'act' : dim ? 'dim' : ''}" data-dn="${encodeURIComponent(c)}"><span><i class="dot" style="background:${col}"></i>${esc(c)}</span><b>${Math.round(v / tot * 100)}%</b></div>` }).join('')}</div></div></div>`;
 }
 
-function fev(f, get) {
-  const T = String(f || '').replace(/^=/, '').match(/"[^"]*"|\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|(?:\d+\.?\d*|\.\d+)%?|[A-Z][A-Z0-9._]*(?=\()|\bTRUE\b|\bFALSE\b|<=|>=|<>|[-+*\/^(),<>=]/gi) || []; let i = 0;
-  const cn = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26) } return s }, cc = s => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0),
-    ref = s => { const [a, b] = s.replace(/\$/g, '').toUpperCase().split(':'), p = x => [cc(x.match(/[A-Z]+/)[0]), +x.match(/\d+/)[0]], A1 = p(a), B1 = b ? p(b) : A1, o = []; for (let r = A1[1]; r <= B1[1]; r++)for (let c = A1[0]; c <= B1[0]; c++)o.push(get(cn(c) + r)); return o };
-  let E, A, M, P, U, V;
-  E = () => { const a = A(), o = T[i]; if (['<', '<=', '>', '>=', '=', '<>'].includes(o)) { i++; const b = A(); return o == '<' ? a < b : o == '<=' ? a <= b : o == '>' ? a > b : o == '>=' ? a >= b : o == '=' ? a == b : a != b } return a };
-  A = () => { let a = M(); while (T[i] == '+' || T[i] == '-') { const o = T[i++], b = M(); a = o == '+' ? (+a || 0) + (+b || 0) : (+a || 0) - (+b || 0) } return a };
-  M = () => { let a = P(); while (T[i] == '*' || T[i] == '/') { const o = T[i++], b = P(); a = o == '*' ? (+a || 0) * (+b || 0) : ((+b || 0) ? (+a || 0) / (+b || 0) : 0) } return a };
-  P = () => { let a = U(); while (T[i] == '^') { i++; a = Math.pow(+a || 0, +U() || 0) } return a };
-  U = () => T[i] == '-' ? (i++, -(+U() || 0)) : T[i] == '+' ? (i++, +(+U() || 0)) : V();
+function fev(f, get, getSheet) {
+  const T = String(f || '').replace(/^=/, '').match(/"[^"]*"|(?:'[^']*'|[A-Za-z0-9_.\u0590-\u05FF]+)?!\$?[A-Z]{1,3}\$?\d*(?::\$?[A-Z]{1,3}\$?\d*)?|\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|(?:\d+\.?\d*|\.\d+)%?|[A-Z][A-Z0-9._]*(?=\()|\bTRUE\b|\bFALSE\b|<=|>=|<>|[-+*\/^(),<>=&]/gi) || [];
+  let i = 0;
+  const cn = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const cc = s => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0);
+  const readCell = (sh, addr) => {
+    if (sh && typeof getSheet === 'function') return getSheet(sh, addr);
+    return get(addr);
+  };
+  const ref = tok => {
+    let sh = null, body = tok;
+    const bang = tok.indexOf('!');
+    if (bang >= 0) {
+      sh = tok.slice(0, bang).replace(/^'|'$/g, '');
+      body = tok.slice(bang + 1);
+    }
+    const [a, b] = body.replace(/\$/g, '').toUpperCase().split(':');
+    const p = x => {
+      const mc = x.match(/[A-Z]+/), mr = x.match(/\d+/);
+      return [mc ? cc(mc[0]) : 1, mr ? +mr[0] : 0];
+    };
+    if (!b) return readCell(sh, a);
+    let [c1, r1] = p(a), [c2, r2] = p(b);
+    if (r1 === 0) r1 = 1;
+    if (r2 === 0) r2 = 500;
+    if (r2 - r1 > 1000) r2 = r1 + 1000;
+    if (c2 - c1 > 100) c2 = c1 + 100;
+    const rows = [];
+    for (let r = r1; r <= r2; r++) {
+      const row = [];
+      for (let c = c1; c <= c2; c++) row.push(readCell(sh, cn(c) + r));
+      rows.push(row);
+    }
+    rows._is2d = true;
+    return rows;
+  };
+  const flatVals = v => {
+    if (Array.isArray(v)) {
+      const out = [];
+      for (const x of v) { if (Array.isArray(x)) out.push(...x); else out.push(x); }
+      return out;
+    }
+    return [v];
+  };
+  const toNum = x => (typeof x === 'number' ? (Number.isFinite(x) ? x : 0) : typeof x === 'boolean' ? +x : (+String(x || '').replace(/,/g, '').trim() || 0));
+  const matchCrit = (val, crit) => {
+    if (typeof crit === 'number' || typeof crit === 'boolean') return val === crit || (typeof val === 'number' && val === +crit);
+    const cs = String(crit ?? '').trim();
+    const m = cs.match(/^(<=|>=|<>|<|>|=)(.*)$/);
+    if (m) {
+      const op = m[1], rhsRaw = m[2].trim(), rhsNum = parseFloat(rhsRaw), lhsNum = typeof val === 'number' ? val : parseFloat(String(val ?? '').trim());
+      const useNum = rhsRaw !== '' && !isNaN(rhsNum) && !isNaN(lhsNum);
+      const a = useNum ? lhsNum : String(val ?? '').toLowerCase();
+      const b = useNum ? rhsNum : rhsRaw.toLowerCase();
+      return op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b : op === '=' ? a === b : a !== b;
+    }
+    if (cs.includes('*') || cs.includes('?')) {
+      const rx = new RegExp('^' + cs.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+      return rx.test(String(val ?? ''));
+    }
+    if (cs !== '' && !isNaN(+cs) && typeof val === 'number') return val === +cs;
+    return String(val ?? '').trim().toLowerCase() === cs.toLowerCase();
+  };
+  const toSer = d => Math.round((d.getTime() - Date.UTC(1899, 11, 30)) / 864e5);
+  const fromSer = v => {
+    const n = toNum(v);
+    return new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 864e5);
+  };
+  let E, C, A, M, P, U, V;
+  E = () => { const a = C(), o = T[i]; if (['<', '<=', '>', '>=', '=', '<>'].includes(o)) { i++; const b = C(); return o == '<' ? a < b : o == '<=' ? a <= b : o == '>' ? a > b : o == '>=' ? a >= b : o == '=' ? a == b : a != b; } return a; };
+  C = () => { let a = A(); while (T[i] == '&') { i++; a = String(a ?? '') + String(A() ?? ''); } return a; };
+  A = () => { let a = M(); while (T[i] == '+' || T[i] == '-') { const o = T[i++], b = M(); a = o == '+' ? toNum(a) + toNum(b) : toNum(a) - toNum(b); } return a; };
+  M = () => { let a = P(); while (T[i] == '*' || T[i] == '/') { const o = T[i++], b = P(); a = o == '*' ? toNum(a) * toNum(b) : (toNum(b) ? toNum(a) / toNum(b) : 0); } return a; };
+  P = () => { let a = U(); while (T[i] == '^') { i++; a = Math.pow(toNum(a), toNum(U())); } return a; };
+  U = () => T[i] == '-' ? (i++, -toNum(U())) : T[i] == '+' ? (i++, +toNum(U())) : V();
   V = () => {
-    const t = T[i++]; if (!t) return 0; if (t == '(') { const v = E(); if (T[i] == ')') i++; return v }
+    const t = T[i++]; if (!t) return 0; if (t == '(') { const v = E(); if (T[i] == ')') i++; return v; }
     if (t.startsWith('"')) return t.slice(1, -1);
     if (/^(?:TRUE|FALSE)$/i.test(t)) return t.toUpperCase() === 'TRUE';
     if (/^\d|^\./.test(t)) return t.endsWith('%') ? parseFloat(t) / 100 : parseFloat(t);
     if (T[i] == '(' && /^[A-Z][A-Z0-9._]*$/i.test(t)) {
-      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()) } while (T[i] == ',') } if (T[i] == ')') i++; const n = t.toUpperCase(), fl = args.flat().map(x => +x || 0);
+      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()); } while (T[i] == ','); } if (T[i] == ')') i++;
+      const n = t.toUpperCase(), fl = args.flatMap(flatVals).map(toNum);
       if (n == 'SUM') return fl.reduce((s, x) => s + x, 0);
       if (n == 'AVERAGE') return fl.length ? fl.reduce((s, x) => s + x, 0) / fl.length : 0;
       if (n == 'MAX') return fl.length ? Math.max(...fl) : 0;
       if (n == 'MIN') return fl.length ? Math.min(...fl) : 0;
       if (n == 'IF') return args[0] ? args[1] : (args[2] ?? 0);
-      if (n == 'IFS') { for (let j = 0; j < args.length - 1; j += 2) if (args[j]) return args[j + 1]; return 0 }
-      if (n == 'AND') return args.flat().every(Boolean);
-      if (n == 'OR') return args.flat().some(Boolean);
+      if (n == 'IFS') { for (let j = 0; j < args.length - 1; j += 2) if (args[j]) return args[j + 1]; return 0; }
+      if (n == 'AND') return args.flatMap(flatVals).every(Boolean);
+      if (n == 'OR') return args.flatMap(flatVals).some(Boolean);
       if (n == 'NOT') return !args[0];
-      if (n == 'XOR') return args.flat().filter(Boolean).length % 2 === 1;
-      if (n == 'IFERROR') return Number.isFinite(+args[0]) && args[0] !== '' ? args[0] : (args[1] ?? 0);
-      if (n == 'ABS') return Math.abs(+args[0] || 0);
-      if (n == 'INT') return Math.floor(+args[0] || 0);
-      if (n == 'TRUNC') return Math.trunc(+args[0] || 0);
-      if (n == 'SIGN') return Math.sign(+args[0] || 0);
-      if (n == 'ROUND') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.round(Math.abs(v) * f10) / f10 }
-      if (n == 'ROUNDUP') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.ceil(Math.abs(v) * f10) / f10 }
-      if (n == 'ROUNDDOWN') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.floor(Math.abs(v) * f10) / f10 }
-      if (n == 'FLOOR' || n == 'FLOOR.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.floor(v / s) * s : 0 }
-      if (n == 'CEILING' || n == 'CEILING.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.ceil(v / s) * s : 0 }
-      if (n == 'MOD') { const a = +args[0] || 0, b = +args[1] || 0; return b ? a - b * Math.floor(a / b) : 0 }
-      if (n == 'POWER') return Math.pow(+args[0] || 0, +args[1] || 0);
-      if (n == 'SQRT') return Math.sqrt(Math.max(0, +args[0] || 0));
-      if (n == 'SUMPRODUCT') { const arrs = args.map(a => Array.isArray(a) ? a : [a]), len = arrs[0] ? arrs[0].length : 0; let s = 0; for (let k = 0; k < len; k++) s += arrs.reduce((p, a) => p * (+a[k] || 0), 1); return s }
-      if (n == 'COUNT') return args.flat().filter(x => typeof x === 'number' && Number.isFinite(x)).length;
-      if (n == 'COUNTA') return args.flat().filter(x => x !== '' && x !== null && x !== undefined).length;
+      if (n == 'XOR') return args.flatMap(flatVals).filter(Boolean).length % 2 === 1;
+      if (n == 'IFERROR' || n == 'IFNA') return (args[0] !== undefined && args[0] !== null && args[0] !== '' && !(typeof args[0] === 'number' && !Number.isFinite(args[0]))) ? args[0] : (args[1] ?? 0);
+      if (n == 'CHOOSE') { const idx = Math.trunc(toNum(args[0])); return (idx >= 1 && idx < args.length) ? args[idx] : 0; }
+      if (n == 'ABS') return Math.abs(toNum(args[0]));
+      if (n == 'INT') return Math.floor(toNum(args[0]));
+      if (n == 'TRUNC') return Math.trunc(toNum(args[0]));
+      if (n == 'SIGN') return Math.sign(toNum(args[0]));
+      if (n == 'VALUE') return toNum(args[0]);
+      if (n == 'ROUND') { const v = toNum(args[0]), f10 = Math.pow(10, toNum(args[1])); return (v < 0 ? -1 : 1) * Math.round(Math.abs(v) * f10) / f10; }
+      if (n == 'ROUNDUP') { const v = toNum(args[0]), f10 = Math.pow(10, toNum(args[1])); return (v < 0 ? -1 : 1) * Math.ceil(Math.abs(v) * f10) / f10; }
+      if (n == 'ROUNDDOWN') { const v = toNum(args[0]), f10 = Math.pow(10, toNum(args[1])); return (v < 0 ? -1 : 1) * Math.floor(Math.abs(v) * f10) / f10; }
+      if (n == 'FLOOR' || n == 'FLOOR.MATH') { const v = toNum(args[0]), s = toNum(args[1]) || 1; return s ? Math.floor(v / s) * s : 0; }
+      if (n == 'CEILING' || n == 'CEILING.MATH') { const v = toNum(args[0]), s = toNum(args[1]) || 1; return s ? Math.ceil(v / s) * s : 0; }
+      if (n == 'MOD') { const a = toNum(args[0]), b = toNum(args[1]); return b ? a - b * Math.floor(a / b) : 0; }
+      if (n == 'POWER') return Math.pow(toNum(args[0]), toNum(args[1]));
+      if (n == 'SQRT') return Math.sqrt(Math.max(0, toNum(args[0])));
+      if (n == 'SUMPRODUCT') { const arrs = args.map(flatVals), len = arrs[0] ? arrs[0].length : 0; let s = 0; for (let k = 0; k < len; k++) s += arrs.reduce((p, a) => p * toNum(a[k]), 1); return s; }
+      if (n == 'COUNT') return args.flatMap(flatVals).filter(x => typeof x === 'number' && Number.isFinite(x)).length;
+      if (n == 'COUNTA') return args.flatMap(flatVals).filter(x => x !== '' && x !== null && x !== undefined).length;
       if (n == 'ISBLANK') return args[0] === '' || args[0] === null || args[0] === undefined;
       if (n == 'ISNUMBER') return typeof args[0] === 'number' && Number.isFinite(args[0]);
-      return 0
+      if (n == 'SUMIF') {
+        const rng = flatVals(args[0]), crit = args[1], srng = args.length >= 3 ? flatVals(args[2]) : rng;
+        let s = 0;
+        for (let k = 0; k < rng.length; k++) if (matchCrit(rng[k], crit)) s += toNum(srng[k]);
+        return s;
+      }
+      if (n == 'AVERAGEIF') {
+        const rng = flatVals(args[0]), crit = args[1], arng = args.length >= 3 ? flatVals(args[2]) : rng;
+        let s = 0, cnt = 0;
+        for (let k = 0; k < rng.length; k++) if (matchCrit(rng[k], crit)) { s += toNum(arng[k]); cnt++; }
+        return cnt ? s / cnt : 0;
+      }
+      if (n == 'COUNTIF') {
+        const rng = flatVals(args[0]), crit = args[1];
+        let cnt = 0;
+        for (let k = 0; k < rng.length; k++) if (matchCrit(rng[k], crit)) cnt++;
+        return cnt;
+      }
+      if (n == 'SUMIFS') {
+        const srng = flatVals(args[0]);
+        let s = 0;
+        for (let k = 0; k < srng.length; k++) {
+          let ok = true;
+          for (let j = 1; j < args.length - 1; j += 2) {
+            const cr = flatVals(args[j]);
+            if (!matchCrit(cr[k], args[j + 1])) { ok = false; break; }
+          }
+          if (ok) s += toNum(srng[k]);
+        }
+        return s;
+      }
+      if (n == 'COUNTIFS') {
+        const len = args.length >= 2 ? flatVals(args[0]).length : 0;
+        let cnt = 0;
+        for (let k = 0; k < len; k++) {
+          let ok = true;
+          for (let j = 0; j < args.length - 1; j += 2) {
+            const cr = flatVals(args[j]);
+            if (!matchCrit(cr[k], args[j + 1])) { ok = false; break; }
+          }
+          if (ok) cnt++;
+        }
+        return cnt;
+      }
+      if (n == 'VLOOKUP') {
+        const key = args[0], tbl = Array.isArray(args[1]) && args[1]._is2d ? args[1] : [flatVals(args[1])], colIdx = Math.trunc(toNum(args[2])) - 1, approx = args.length >= 4 ? !!args[3] : true;
+        if (colIdx < 0) return 0;
+        if (!approx) {
+          for (const r of tbl) if (matchCrit(r[0], key)) return r[colIdx] ?? 0;
+          return 0;
+        }
+        let best = 0;
+        for (const r of tbl) if (r[0] !== '' && r[0] !== null && r[0] !== undefined && r[0] <= key) best = r[colIdx] ?? 0;
+        return best;
+      }
+      if (n == 'HLOOKUP') {
+        const key = args[0], tbl = Array.isArray(args[1]) && args[1]._is2d ? args[1] : [flatVals(args[1])], rowIdx = Math.trunc(toNum(args[2])) - 1;
+        if (rowIdx < 0 || !tbl[0] || !tbl[rowIdx]) return 0;
+        for (let c = 0; c < tbl[0].length; c++) if (matchCrit(tbl[0][c], key)) return tbl[rowIdx][c] ?? 0;
+        return 0;
+      }
+      if (n == 'MATCH') {
+        const key = args[0], arr = flatVals(args[1]), tp = args.length >= 3 ? toNum(args[2]) : 1;
+        if (tp === 0) {
+          for (let k = 0; k < arr.length; k++) if (matchCrit(arr[k], key)) return k + 1;
+          return 0;
+        }
+        let best = 0;
+        for (let k = 0; k < arr.length; k++) if (arr[k] !== '' && arr[k] !== null && (tp > 0 ? arr[k] <= key : arr[k] >= key)) best = k + 1;
+        return best;
+      }
+      if (n == 'INDEX') {
+        const arr = args[0], r = Math.trunc(toNum(args[1])) - 1, c = args.length >= 3 ? Math.trunc(toNum(args[2])) - 1 : 0;
+        if (Array.isArray(arr) && arr._is2d) return (arr[r] && arr[r][c] !== undefined) ? arr[r][c] : 0;
+        const flA = flatVals(arr);
+        return flA[r >= 0 ? r : 0] ?? 0;
+      }
+      if (n == 'XLOOKUP') {
+        const key = args[0], lArr = flatVals(args[1]), rArr = flatVals(args[2]), fb = args.length >= 4 ? args[3] : 0;
+        for (let k = 0; k < lArr.length; k++) if (matchCrit(lArr[k], key)) return rArr[k] ?? fb;
+        return fb;
+      }
+      if (n == 'DATE') {
+        const d = new Date(Date.UTC(Math.trunc(toNum(args[0])), Math.trunc(toNum(args[1])) - 1, Math.trunc(toNum(args[2]))));
+        return toSer(d);
+      }
+      if (n == 'TODAY') { const now = new Date(); return toSer(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))); }
+      if (n == 'YEAR') return fromSer(args[0]).getUTCFullYear();
+      if (n == 'MONTH') return fromSer(args[0]).getUTCMonth() + 1;
+      if (n == 'DAY') return fromSer(args[0]).getUTCDate();
+      if (n == 'EDATE') {
+        const d = fromSer(args[0]), m = Math.trunc(toNum(args[1]));
+        return toSer(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m, d.getUTCDate())));
+      }
+      if (n == 'EOMONTH') {
+        const d = fromSer(args[0]), m = Math.trunc(toNum(args[1]));
+        return toSer(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m + 1, 0)));
+      }
+      return 0;
     }
-    return t.includes(':') ? ref(t) : get(t.replace(/\$/g, '').toUpperCase())
+    return (t.includes(':') || t.includes('!')) ? ref(t) : get(t.replace(/\$/g, '').toUpperCase());
   };
   return E();
 }
-
 function extractExtra(wb) {
   const bud = {}, sal = {};
   const bs = wb.Sheets['תקציב'];
@@ -2934,8 +3177,8 @@ function salCalc(ov) {
   return get;
 }
 
-function salMap() {
-  const C = S.sal; if (!C) return null;
+function mapSalCells(C) {
+  if (!C || typeof C !== 'object') return null;
   if (C.B4 && C.A8 && C.B34 && C.B40) {
     const shMain = [8, 9, 10, 11, 12, 13, 14]
       .map(r => ({ n: String((C['A' + r] && C['A' + r].v) || '').trim(), cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'shift' }))
@@ -2963,6 +3206,67 @@ function salMap() {
       gross: 'B34',
       net: 'B40'
     };
+  }
+  // Dynamic vertical layout detection (if rows shifted in Drive)
+  const keysA = Object.keys(C).filter(k => /^[A-E]\d+$/.test(k))
+    .sort((a, b) => (+a.slice(1) - +b.slice(1)) || a[0].localeCompare(b[0]));
+  const txtOf = k => String((C[k] && C[k].v) ?? '').trim();
+  const findRowA = (rx, minR = 1) => {
+    const k = keysA.find(a => a[0] === 'A' && +a.slice(1) >= minR && rx.test(txtOf(a)));
+    return k ? +k.slice(1) : 0;
+  };
+  const wageHdr = keysA.find(a => /שכר לשעה/.test(txtOf(a)));
+  const rShiftStart = findRowA(/משמרת בוקר/) || (findRowA(/סוג משמרת/) ? findRowA(/סוג משמרת/) + 1 : 0);
+  const rGross = findRowA(/שכר ברוטו|^ברוטו/);
+  const rNet = findRowA(/שכר נטו|נטו לתשלום/, rGross || 1);
+  if (wageHdr && rShiftStart && rGross && rNet) {
+    const wCol = wageHdr[0], wRow = +wageHdr.slice(1);
+    const wage = C[wCol + (wRow + 1)] ? (wCol + (wRow + 1)) : 'B4';
+    const rShiftEnd = findRowA(/סה["״]?כ משמרות/, rShiftStart) || (rShiftStart + 7);
+    const shMain = [];
+    for (let r = rShiftStart; r < rShiftEnd; r++) {
+      const nm = txtOf('A' + r);
+      if (nm) shMain.push({ n: nm, cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'shift' });
+    }
+    const rExHdr = findRowA(/סוג כוננות/, rShiftEnd);
+    const rExEnd = rExHdr ? (findRowA(/סה["״]?כ כוננ/, rExHdr + 1) || (rExHdr + 4)) : 0;
+    const exItems = [];
+    if (rExHdr) {
+      for (let r = rExHdr + 1; r < rExEnd; r++) {
+        const nm = txtOf('A' + r);
+        if (nm) exItems.push({ n: nm, cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'ex' });
+      }
+    }
+    const rAdHdr = findRowA(/רכיב תוספת/, rExEnd || rShiftEnd);
+    const rAdEnd = rAdHdr ? (findRowA(/סה["״]?כ תוספ/, rAdHdr + 1) || (rAdHdr + 5)) : 0;
+    const ad = [];
+    if (rAdHdr) {
+      for (let r = rAdHdr + 1; r < rAdEnd; r++) {
+        const nm = txtOf('A' + r);
+        if (nm) ad.push({ n: nm, a: 'B' + r });
+      }
+    }
+    const ded = [];
+    for (let r = rGross + 1; r < rNet; r++) {
+      const nm = txtOf('A' + r);
+      if (nm) ded.push({ n: nm, a: 'B' + r, abs: true });
+    }
+    if (shMain.length) {
+      return {
+        layout: 'vert2026',
+        wage,
+        sh: [...shMain, ...exItems],
+        mainCount: shMain.length,
+        exCount: exItems.length,
+        shiftTot: 'E' + rShiftEnd,
+        exTot: rExEnd ? 'E' + rExEnd : '',
+        ad,
+        addTot: rAdEnd ? 'B' + rAdEnd : '',
+        ded,
+        gross: 'B' + rGross,
+        net: 'B' + rNet
+      };
+    }
   }
   const L = 'KLMNOPQR';
   const keys = Object.keys(C).filter(a => /^[K-R]\d+$/.test(a) && +a.slice(1) >= 35 && +a.slice(1) <= 95)
@@ -3003,7 +3307,9 @@ function salMap() {
     net: netCol + (r3 + 1)
   };
 }
-
+function salMap() {
+  return mapSalCells(S.sal);
+}
 function getSalBaseInfo(M, base) {
   const w0 = +base(M.wage) || 0;
   const baseC = M.sh.map(s => +base(s.cA) || 0);
@@ -3453,8 +3759,10 @@ function parseSalCpBuffer(buffer) {
   const swsName = wb.SheetNames.find(n => n.trim() === 'מחשבון שכר') || wb.SheetNames.find(n => n.includes('מחשבון שכר'));
   const sws = swsName ? wb.Sheets[swsName] : null;
   if (sws) {
-    for (let r = 1; r <= 42; r++) {
-      for (const col of ['A', 'B', 'C', 'D', 'E']) {
+    const rng = sws['!ref'] ? XLSX.utils.decode_range(sws['!ref']) : { e: { r: 60 } };
+    const maxR = Math.max(45, Math.min(120, (rng.e && rng.e.r ? rng.e.r + 1 : 60)));
+    for (let r = 1; r <= maxR; r++) {
+      for (const col of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']) {
         const cell = sws[col + r];
         if (cell && (cell.v !== undefined || cell.f !== undefined)) {
           sal[col + r] = { v: cell.v, f: cell.f };
@@ -3464,7 +3772,7 @@ function parseSalCpBuffer(buffer) {
   }
   const cwsName = wb.SheetNames.find(n => n.trim() === 'קופונים') || wb.SheetNames.find(n => n.includes('קופונים'));
   const cws = cwsName ? wb.Sheets[cwsName] : null;
-  if (!sws || !Object.keys(sal).length) throw new Error('לא נמצא גיליון "מחשבון שכר" תקין בקובץ ' + APP_CONFIG.salCpFileName + ' (נמצאו: ' + (wb.SheetNames || []).join(', ') + ')');
+  if (!sws || !Object.keys(sal).length || !mapSalCells(sal)) throw new Error('לא נמצא גיליון "מחשבון שכר" תקין בקובץ ' + APP_CONFIG.salCpFileName + ' (גיליונות: ' + (wb.SheetNames || []).join(', ') + ')');
   const allRows = [];
   const activeCp = [];
   if (cws) {
@@ -4773,6 +5081,16 @@ window._onShopLoaded = () => {
 })();
 
 if ('serviceWorker' in navigator) {
+  let swRefreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swRefreshing) return;
+    try {
+      if (sessionStorage.getItem('sw_reloaded_v37')) return;
+      sessionStorage.setItem('sw_reloaded_v37', '1');
+    } catch (e) { }
+    swRefreshing = true;
+    location.reload();
+  });
   navigator.serviceWorker.register('sw.js').then(reg => {
     if (reg.update) reg.update().catch(() => { });
   }).catch(() => { });
