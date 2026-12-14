@@ -10,8 +10,10 @@ const APP_CONFIG = Object.assign({
   },
   shoppingFileName: 'my_money_shopping.json',
   salaryFileName: 'my_money_salary.json',
+  salCpFileName: 'שכר_וקופונים.xlsx',
   receiptsRootFolder: 'Sedrix',
-  receiptsSubFolder: 'קבלות ואחריות'
+  receiptsSubFolder: 'קבלות ואחריות',
+  financeSubFolder: 'פיננסי'
 }, window.APP_CONFIG || {});
 
 const CLIENT_ID = APP_CONFIG.clientId;
@@ -67,7 +69,7 @@ const ico = c => (ICO.find(x => x[0].test(c)) || [0, '🏷️'])[1];
 const W_CATS = ['מוצרי חשמל', 'רכב', 'ריהוט', 'אלקטרוניקה ומחשבים', 'בית וגינה', 'שונות'];
 const wCatOf = w => String((w && w.category) || '').trim() || 'שונות';
 const SAL_TPL_KEY = 'sal_tpl', SAL_TPL_AT_KEY = 'sal_tpl_at', SAL_SV_KEY = 'sal_sv', SAL_DIRTY_PUSH_KEY = 'sal_dirty_push', SAL_META_KEY = 'my_money_sal_drive_meta_v1', SAL_DRIVE_FILE = APP_CONFIG.salaryFileName || 'my_money_salary.json';
-const S = { exp: [], mon: [], inv: [], pen: [], docs: [], bud: {}, sal: null, salAt: 0, cp: [], ins: null, mort: null, syncAt: 0, ym: 0, tab: 'home', sub: '', dcf: '', dcView: '', dcForm: null, dcSaving: false, dcErr: '', wrStatus: 'all', wrCat: '', glFilter: 'all', glSort: 'prio', glOrderEdit: false, glOrder: null, glForm: null, glPendingCover: null, glSaving: false, glErr: '', cpIdx: null, cpEdit: false, cpOrderEdit: false, cpOrder: null, cpUseAmt: '', cpErr: '', hide: false, theme: '', dnSel: null, syncing: false, mPick: false, moreEdit: false, moreLayout: null, homeEdit: false, homeLayout: null, qaEdit: false, qaLayout: null, wForm: null, wViewId: '', wPendingCover: null, wPendingFiles: [], wSaving: false, wErr: '', dcStatus: 'all', gsOpen: false, gsQ: '', excl: new Set(), unexcl: new Set(), fire: null, pv: { by: 'm', rows: 'c', sel: [], open: [], q: '', from: 0, to: 0, pr: '12', dr: null } };
+const S = { exp: [], mon: [], inv: [], pen: [], docs: [], bud: {}, sal: null, salAt: 0, cp: [], ins: null, mort: null, syncAt: 0, ym: 0, tab: 'home', sub: '', dcf: '', dcView: '', dcForm: null, dcSaving: false, dcErr: '', wrStatus: 'all', wrCat: '', glFilter: 'all', glSort: 'prio', glOrderEdit: false, glOrder: null, glForm: null, glPendingCover: null, glSaving: false, glErr: '', cpIdx: null, cpEdit: false, cpOrderEdit: false, cpOrder: null, cpUseAmt: '', cpErr: '', hide: false, theme: '', dnSel: null, syncing: false, mPick: false, moreEdit: false, moreLayout: null, homeEdit: false, homeLayout: null, qaEdit: false, qaLayout: null, wForm: null, wViewId: '', wPendingCover: null, wPendingFiles: [], wSaving: false, wErr: '', dcStatus: 'all', gsOpen: false, gsQ: '', excl: new Set(), unexcl: new Set(), fire: null, salCpRows: [], salCpLoaded: false, salCpErr: '', cpAddOpen: false, pv: { by: 'm', rows: 'c', sel: [], open: [], q: '', from: 0, to: 0, pr: '12', dr: null } };
 let token, cc, quotesAbort = null;
 const $ = s => document.querySelector(s), ls = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) { } };
 const vib = (ms = 8) => { try { navigator.vibrate && navigator.vibrate(ms) } catch (e) { } };
@@ -142,7 +144,7 @@ function reviveMortDates(mort) {
 }
 
 function saveSnap() {
-  const core = { exp: S.exp, mon: S.mon, inv: S.inv.map(r => ({ ...r, live: 0 })), pen: S.pen, docs: S.docs, bud: S.bud, cp: S.cp, sal: S.sal, salAt: S.salAt || 0, ym: S.ym, syncAt: S.syncAt };
+  const core = { exp: S.exp, mon: S.mon, inv: S.inv.map(r => ({ ...r, live: 0 })), pen: S.pen, docs: S.docs, bud: S.bud, cp: S.cp, salCpRows: S.salCpRows, salCpLoaded: S.salCpLoaded, sal: S.sal, salAt: S.salAt || 0, ym: S.ym, syncAt: S.syncAt };
   if (S.sal && Object.keys(S.sal).length) saveSalTplLocal();
   try { ls('data', JSON.stringify({ ...core, ins: S.ins, mort: S.mort })) }
   catch (e) { try { ls('data', JSON.stringify(core)) } catch (e2) { } }
@@ -151,10 +153,12 @@ function rehydrateSnap(d) {
   if (!d || typeof d !== 'object') return false;
   const hasExp = Array.isArray(d.exp) && d.exp.length > 0;
   const hasSal = d.sal && typeof d.sal === 'object' && Object.keys(d.sal).length > 0;
-  if (!hasExp && !hasSal) return false;
+  const hasCp = Array.isArray(d.cp) && d.cp.length > 0;
+  if (!hasExp && !hasSal && !hasCp) return false;
   if (!Array.isArray(d.exp)) d.exp = [];
   if (!Array.isArray(d.mon)) d.mon = [];
   if (!Array.isArray(d.cp)) d.cp = [];
+  if (!Array.isArray(d.salCpRows)) d.salCpRows = [];
   if (Array.isArray(d.inv)) d.inv.forEach(r => { if (r) r.live = 0 });
   if (d.ins) reviveInsDates(d.ins);
   if (d.mort) reviveMortDates(d.mort);
@@ -169,6 +173,30 @@ function syncLabel() {
   const mins = Math.floor((Date.now() - S.syncAt) / 60000);
   const t = mins < 1 ? 'עודכן עכשיו' : mins < 60 ? `לפני ${mins} דק׳` : new Date(S.syncAt).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
   return { cls: token ? '' : 'off', txt: t };
+}
+function updateSyncPill() {
+  const slb = syncLabel();
+  document.querySelectorAll('header .sync-pill').forEach(el => {
+    el.className = 'sync-pill ' + (slb.cls || '');
+    el.innerHTML = '<i></i>' + esc(slb.txt);
+  });
+  document.querySelectorAll('header [data-sync]').forEach(el => el.classList.toggle('spin', !!S.syncing));
+}
+function dataSig() {
+  return JSON.stringify([
+    S.exp.length, S.mon, S.inv.length, S.pen.length, S.docs.length,
+    !!S.ins, !!S.mort, S.cp.length, S.salCpLoaded,
+    S.sal ? Object.keys(S.sal).length : 0, S.err
+  ]);
+}
+function drawKeepScroll() {
+  const wy = window.scrollY || 0;
+  const slot = document.getElementById('pw-main-slot');
+  const sy = slot ? slot.scrollTop : 0;
+  draw(true);
+  const slot2 = document.getElementById('pw-main-slot');
+  if (slot2 && sy) slot2.scrollTop = sy;
+  if (wy) window.scrollTo(0, wy);
 }
 
 async function driveFetchWithRetry(url, opts = {}, retried = false) {
@@ -281,7 +309,7 @@ function toExcelDate(v) {
   }
   return null;
 }
-function toMonthYm(v) {
+function toMonthYm(v, fallbackYr = 0) {
   if (v === null || v === undefined || v === '') return 0;
   if (v instanceof Date) return isNaN(+v) ? 0 : ymOf(v);
   if (typeof v === 'number') {
@@ -299,6 +327,8 @@ function toMonthYm(v) {
   if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[1] * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/);
   if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return +m[3] * 100 + mo; }
+  m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{2})$/);
+  if (m) { const mo = +m[2]; if (mo >= 1 && mo <= 12) return (2000 + +m[3]) * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{4})$/);
   if (m) { const mo = +m[1]; if (mo >= 1 && mo <= 12) return +m[2] * 100 + mo; }
   m = s.match(/^(\d{1,2})[-./](\d{2})$/);
@@ -312,66 +342,82 @@ function toMonthYm(v) {
   if (hm) {
     const ym = s.match(/\b(20\d{2})\b/) || s.match(/\b(\d{2})\b/);
     if (ym) return (+ym[1] < 100 ? 2000 + +ym[1] : +ym[1]) * 100 + hm[1];
+    if (fallbackYr) return fallbackYr * 100 + hm[1];
   }
   const d = toExcelDate(s);
   return d ? ymOf(d) : 0;
 }
 function parseExpWb(wb) {
-  const ws = wb.Sheets['ראשי'] || wb.Sheets[wb.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+  const mainName = wb.Sheets['ראשי'] ? 'ראשי' : wb.SheetNames[0];
+  const ws = wb.Sheets[mainName];
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, range: 0 });
   const exp = [], cp = [], monMap = {};
+  const wNum = v => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    if (v === null || v === undefined || v === '') return 0;
+    const n = parseFloat(String(v).replace(/,/g, '').replace(/[^\d.\-+eE]/g, '').trim());
+    return Number.isFinite(n) ? n : 0;
+  };
   const gi = (rows[0] || []).findIndex(c => String(c || '').includes('גיפט')), cj = gi >= 0 ? gi : 23;
-  let incCol = -1, dtCol = -1, amtCol = -1;
-  for (let hr = 0; hr < Math.min(3, rows.length); hr++) {
-    const r = rows[hr] || [];
-    for (let c = 6; c < Math.min(r.length, cj); c++) {
-      const txt = String(r[c] || '').trim();
-      if (!txt) continue;
-      if (incCol < 0 && /הכנס|משכור/.test(txt) && !/ממוצע|יעד/.test(txt)) incCol = c;
-      else if (dtCol < 0 && /חודש|תאריך/.test(txt)) dtCol = c;
-      else if (amtCol < 0 && /הוצא/.test(txt) && !/ממוצע|יעד/.test(txt)) amtCol = c;
-    }
-  }
-  if (incCol < 0) incCol = 13;
-  if (dtCol < 0 || dtCol >= incCol) dtCol = 9;
-  if (amtCol < 0 || amtCol === dtCol || amtCol === incCol) amtCol = dtCol === 9 ? 11 : dtCol + 2;
 
   const colS = n => { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
   const cellCache = {}, vis = new Set();
-  const getWsVal = addr => {
-    if (addr in cellCache) return cellCache[addr];
-    if (vis.has(addr) || !ws) return 0;
-    const c = ws[addr];
+  const getSheetVal = (shName, addr) => {
+    const targetName = shName || mainName;
+    const key = targetName + '!' + addr;
+    if (key in cellCache) return cellCache[key];
+    const targetWs = wb.Sheets[targetName];
+    if (vis.has(key) || !targetWs) return 0;
+    const c = targetWs[addr];
     if (!c) return 0;
-    if (typeof c.v === 'number' && Number.isFinite(c.v)) return (cellCache[addr] = c.v);
-    if (c.f && typeof fev === 'function') {
-      vis.add(addr);
-      const v = fev(c.f, getWsVal);
-      vis.delete(addr);
-      const out = typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'boolean' ? +v : num(v));
-      return (cellCache[addr] = out);
+    if (c.v instanceof Date && !isNaN(+c.v)) {
+      const ser = Math.round((c.v.getTime() - Date.UTC(1899, 11, 30)) / 864e5);
+      return (cellCache[key] = ser);
     }
-    return (cellCache[addr] = num(c.v));
+    if (typeof c.v === 'number' && Number.isFinite(c.v)) return (cellCache[key] = c.v);
+    if (c.f && typeof fev === 'function') {
+      vis.add(key);
+      const v = fev(c.f, a => getSheetVal(targetName, a), (s, a) => getSheetVal(s, a));
+      vis.delete(key);
+      if (typeof v === 'number' && Number.isFinite(v)) return (cellCache[key] = v);
+      if (typeof v === 'boolean') return (cellCache[key] = +v);
+      return (cellCache[key] = typeof v === 'string' ? v : num(v));
+    }
+    if (typeof c.v === 'string') return (cellCache[key] = c.v);
+    return (cellCache[key] = num(c.v));
   };
-  const readNumCell = (row, colIdx, rowNum) => {
-    const raw = row[colIdx];
+  const readNumCell = (targetWs, shName, row, colIdx, rowNum) => {
+    const raw = row ? row[colIdx] : undefined;
     if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
     if (raw !== undefined && raw !== null && raw !== '') {
       const p = num(raw);
       if (p) return p;
     }
-    if (ws) {
+    if (targetWs) {
       const addr = colS(colIdx) + rowNum;
-      const c = ws[addr];
-      if (c && c.f) return getWsVal(addr);
+      const c = targetWs[addr];
+      if (c && c.f) return num(getSheetVal(shName, addr));
       if (c && c.w) return num(c.w);
     }
     return 0;
   };
+  const readYmCell = (targetWs, shName, row, colIdx, rowNum) => {
+    const raw = row ? row[colIdx] : undefined;
+    const ym0 = toMonthYm(raw);
+    if (ym0) return ym0;
+    if (targetWs) {
+      const addr = colS(colIdx) + rowNum;
+      const c = targetWs[addr];
+      if (c && c.v !== undefined) { const ym1 = toMonthYm(c.v); if (ym1) return ym1; }
+      if (c && c.w) { const ym2 = toMonthYm(c.w); if (ym2) return ym2; }
+      if (c && c.f) { const v = getSheetVal(shName, addr); const ym3 = toMonthYm(v); if (ym3) return ym3; }
+    }
+    return 0;
+  };
 
-  rows.slice(1).forEach((x, idx) => {
+  rows.slice(1).forEach(x => {
     if (!x) return;
-    const amt = typeof x[1] === 'number' ? x[1] : num(x[1]);
+    const amt = num(x[1]);
     const dt = toExcelDate(x[4]);
     const cat = String(x[2] || '').trim();
     if (amt > 0 && cat && dt) {
@@ -379,21 +425,102 @@ function parseExpWb(wb) {
       const sheetExcl = /חד[\s-]?פעמי|חריג/.test(`${x[0] || ''} ${x[3] || ''} ${x[5] || ''}`);
       exp.push({ t: String(x[0] || ''), a: amt, c: cat, ym: fd.getFullYear() * 100 + fd.getMonth() + 1, d: fd.getDate(), sheetExcl });
     }
-    const ym = toMonthYm(x[dtCol]);
-    if (ym) {
-      const rowNum = idx + 2;
-      const mAmt = readNumCell(x, amtCol, rowNum);
-      const mInc = readNumCell(x, incCol, rowNum);
-      if (mInc > 0 || mAmt > 0) monMap[ym] = (monMap[ym] || 0) + Math.max(0, mInc);
-    }
     const cpAmt = typeof x[cj + 1] === 'number' ? x[cj + 1] : num(x[cj + 1]);
     if (x[cj] && cpAmt > 0 && !String(x[cj]).startsWith('סה')) cp.push({ n: String(x[cj]), a: cpAmt, c: String(x[cj + 2] || '') });
   });
+
+  const fallbackYr = exp.length ? Math.floor(Math.max(...exp.map(e => e.ym)) / 100) : new Date().getFullYear();
+  const readYmCellYr = (targetWs, shName, row, colIdx, rowNum) => {
+    const raw = row ? row[colIdx] : undefined;
+    const ym0 = toMonthYm(raw, fallbackYr);
+    if (ym0) return ym0;
+    if (targetWs) {
+      const addr = colS(colIdx) + rowNum;
+      const c = targetWs[addr];
+      if (c && c.v !== undefined) { const ym1 = toMonthYm(c.v, fallbackYr); if (ym1) return ym1; }
+      if (c && c.w) { const ym2 = toMonthYm(c.w, fallbackYr); if (ym2) return ym2; }
+      if (c && c.f) { const v = getSheetVal(shName, addr); const ym3 = toMonthYm(v, fallbackYr); if (ym3) return ym3; }
+    }
+    return 0;
+  };
+
+  // Collect all candidate (dtCol, incCol) pairs in main sheet and pick the one with actual monthly income data
+  const dtCands = new Set([9]), incCands = new Set([13]);
+  for (let hr = 0; hr < Math.min(6, rows.length); hr++) {
+    const r = rows[hr] || [];
+    for (let c = 6; c < r.length; c++) {
+      const txt = String(r[c] || '').trim();
+      if (!txt) continue;
+      if (/חודש|תאריך|תקופה/.test(txt)) dtCands.add(c);
+      if (/הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) incCands.add(c);
+    }
+  }
+  let bestMap = null, bestIncYms = -1, bestIncCount = -1, bestYmCount = -1;
+  for (const dCol of dtCands) {
+    for (const iCol of incCands) {
+      if (dCol === iCol) continue;
+      const curMap = {};
+      let incCount = 0, ymCount = 0;
+      for (let idx = 0; idx < rows.length - 1; idx++) {
+        const x = rows[idx + 1];
+        if (!x) continue;
+        const rowNum = idx + 2;
+        const ym = readYmCellYr(ws, mainName, x, dCol, rowNum);
+        if (!ym) continue;
+        ymCount++;
+        const mInc = readNumCell(ws, mainName, x, iCol, rowNum);
+        if (mInc > 0) {
+          incCount++;
+          curMap[ym] = (curMap[ym] || 0) + mInc;
+        } else if (!(ym in curMap)) {
+          curMap[ym] = 0;
+        }
+      }
+      const incYms = Object.values(curMap).filter(v => v > 0).length;
+      const distYms = Object.keys(curMap).length;
+      if (incYms > bestIncYms || (incYms === bestIncYms && incCount > bestIncCount) || (incYms === bestIncYms && incCount === bestIncCount && distYms > bestYmCount)) {
+        bestIncYms = incYms;
+        bestIncCount = incCount;
+        bestYmCount = distYms;
+        bestMap = curMap;
+      }
+    }
+  }
+  if (bestMap) Object.assign(monMap, bestMap);
+
+  // Fallback: if no positive income found on main sheet, scan all other sheets
+  if (bestIncCount <= 0) {
+    for (const shName of wb.SheetNames) {
+      if (shName === mainName) continue;
+      const sws = wb.Sheets[shName];
+      const sRows = XLSX.utils.sheet_to_json(sws, { header: 1, raw: true, range: 0 });
+      let sDt = -1, sInc = -1;
+      for (let hr = 0; hr < Math.min(12, sRows.length); hr++) {
+        const r = sRows[hr] || [];
+        for (let c = 0; c < r.length; c++) {
+          const txt = String(r[c] || '').trim();
+          if (!txt) continue;
+          if (sDt < 0 && /חודש|תאריך|תקופה/.test(txt)) sDt = c;
+          if (sInc < 0 && /הכנס|משכור|נטו|(^|\s)שכר(\s|$)/.test(txt) && !/דיר|ממוצע|יעד|הוצא|פנוי/.test(txt)) sInc = c;
+        }
+      }
+      if (sDt >= 0 && sInc >= 0 && sDt !== sInc) {
+        for (let idx = 0; idx < sRows.length - 1; idx++) {
+          const x = sRows[idx + 1];
+          if (!x) continue;
+          const rowNum = idx + 2;
+          const ym = readYmCellYr(sws, shName, x, sDt, rowNum);
+          const mInc = ym ? readNumCell(sws, shName, x, sInc, rowNum) : 0;
+          if (ym && mInc > 0) monMap[ym] = (monMap[ym] || 0) + mInc;
+        }
+      }
+    }
+  }
+
   const mon = Object.entries(monMap).map(([ym, inc]) => ({ ym: +ym, inc })).sort((a, b) => a.ym - b.ym);
   const extra = extractExtra(wb);
   return { exp, mon, cp, bud: extra.bud, sal: extra.sal };
 }
-
 function parseInvWb(wb) {
   const g = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { cellDates: true }) : [];
   const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
@@ -447,7 +574,7 @@ async function parseExcel(type, buffer) {
 let forceReload = false;
 const fileSig = {};
 function dataKnown(kind) {
-  return kind === 'exp' ? S.exp.length > 0 : kind === 'inv' ? (S.inv.length > 0 || S.pen.length > 0 || S.docs.length > 0) : kind === 'ins' ? !!S.ins : kind === 'mort' ? !!S.mort : false;
+  return kind === 'exp' ? S.exp.length > 0 : kind === 'inv' ? (S.inv.length > 0 || S.pen.length > 0 || S.docs.length > 0) : kind === 'ins' ? !!S.ins : kind === 'mort' ? !!S.mort : kind === 'salcp' ? (S.salCpLoaded && !!salMap()) : false;
 }
 let acctEmail = ls('acct') || '';
 function fixDriveUrl(u) {
@@ -484,7 +611,7 @@ async function getFileBuffer(name, kind) {
   }
   if (!l.files || !l.files.length) throw new Error('לא נמצא בדרייב קובץ ששמו כולל: ' + name);
   if (kind) {
-    const f0 = l.files[0], sig = 'p2|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    const f0 = l.files[0], sig = 'p6|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null; /* unchanged: skip download + parse */
     fileSig[kind] = sig;
   }
@@ -516,8 +643,9 @@ async function load() {
   }
   loadPromise = (async () => {
     const hadUI = !$('nav').hidden || S.exp.length > 0 || !!salMap();
+    const prevSig = hadUI ? dataSig() : '';
     S.syncing = true;
-    if (hadUI) { $('nav').hidden = false; draw(true) }
+    if (hadUI) { $('nav').hidden = false; updateSyncPill(); }
     else $('#app').innerHTML = skeletonScreen();
 
     try {
@@ -526,11 +654,15 @@ async function load() {
 
       let renderedEarly = false;
       const applyExpData = d => {
-        S.exp = d.exp; S.mon = d.mon; S.cp = d.cp; S.bud = d.bud || {};
-        if (d.sal && Object.keys(d.sal).length) {
-          S.sal = d.sal; S.salAt = Date.now();
-          saveSalTplLocal();
-          syncSalSvWithSheet();
+        const hasSalCp = S.salCpLoaded || (salMap() && salMap().layout === 'vert2026');
+        S.exp = d.exp; S.mon = d.mon; S.bud = d.bud || {};
+        if (!hasSalCp) {
+          S.cp = d.cp;
+          if (d.sal && Object.keys(d.sal).length) {
+            S.sal = d.sal; S.salAt = Date.now();
+            saveSalTplLocal();
+            syncSalSvWithSheet();
+          }
         }
         S.err = ''; S.scopeErr = false;
         const allYms = S.exp.map(e => e.ym);
@@ -551,8 +683,9 @@ async function load() {
       const invTask = getFileBuffer(FILES.inv, 'inv').then(buf => buf ? parseExcel('inv', buf) : { unchanged: true });
       const insTask = getFileBuffer(FILES.ins, 'ins').then(buf => buf ? parseExcel('ins', buf) : { unchanged: true });
       const mortTask = getAnyBuffer(FILES.mort, 'mort').then(buf => buf ? parseExcel('mort', buf) : { unchanged: true });
+      const salCpTask = getSalCpBuffer('salcp').then(buf => buf ? parseSalCpBuffer(buf) : { unchanged: true });
 
-      const [expRes, invRes, insRes, mortRes] = await Promise.allSettled([expTask, invTask, insTask, mortTask]);
+      const [expRes, invRes, insRes, mortRes, salCpRes] = await Promise.allSettled([expTask, invTask, insTask, mortTask, salCpTask]);
 
       if (expRes.status === 'rejected') throw expRes.reason;
       if (!renderedEarly && !expRes.value.unchanged) applyExpData(expRes.value);
@@ -582,20 +715,34 @@ async function load() {
         if (/לא נמצא|מבנה/.test(msgMort)) S.mort = null;
       }
 
+      if (salCpRes.status === 'fulfilled' && salCpRes.value.unchanged) { S.salCpLoaded = true; S.salCpErr = ''; }
+      else if (salCpRes.status === 'fulfilled') {
+        applySalCpData(salCpRes.value);
+        S.salCpErr = '';
+      } else {
+        S.salCpErr = salCpRes.reason && salCpRes.reason.message ? salCpRes.reason.message : String(salCpRes.reason || '');
+      }
+
       S.syncAt = Date.now();
       saveSnap();
-      [['exp', expRes], ['inv', invRes], ['ins', insRes], ['mort', mortRes]].forEach(([k, r]) => { if (r.status === 'fulfilled' && !r.value.unchanged && fileSig[k]) ls('fm_' + k, fileSig[k]) });
+      [['exp', expRes], ['inv', invRes], ['ins', insRes], ['mort', mortRes], ['salcp', salCpRes]].forEach(([k, r]) => { if (r.status === 'fulfilled' && !r.value.unchanged && fileSig[k]) ls('fm_' + k, fileSig[k]) });
       recordNetWorthSnap();
       S.rt2 = 0;
       S.syncing = false;
       $('nav').hidden = false;
-      draw(renderedEarly);
+      if (!hadUI || !renderedEarly && dataSig() !== prevSig) {
+        if (hadUI) drawKeepScroll();
+        else draw(renderedEarly);
+      } else {
+        updateSyncPill();
+      }
       S.files = null;
       ensureAcct();
       if (S.tab == 'more' && (S.sub == 'dc' || S.sub == 'wr')) loadFiles();
       if (S.inv.length) quotes();
       if (window._shopSync) window._shopSync('pull', true);
-      syncSalDrive('pull');
+      if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive();
+      else if (!S.salCpLoaded) syncSalDrive('pull');
     } catch (e) {
       S.syncing = false;
       if ((e.code === 401 || /פג/.test(e.message)) && !S.rt2) {
@@ -1273,7 +1420,7 @@ function forecastCard(ys, i) {
   const pm = ys.slice(Math.max(0, i - 5), i + 1);
   if (!pm.length) return '';
   const incYs = pm.filter(y => monInc(y) > 0);
-  const avgInc = incYs.length ? T(S.mon.filter(x => incYs.includes(x.ym)), 'inc') / incYs.length : 0;
+  const avgInc = incYs.length ? incYs.reduce((s, y) => s + monInc(y), 0) / incYs.length : 0;
   const avgExp = T(S.exp.filter(e => pm.includes(e.ym) && !isExcl(e)), 'a') / pm.length;
   const now = new Date(), insFuture = S.ins && Array.isArray(S.ins.pay) ? S.ins.pay.filter(p => p.d > now) : [];
   const ins30 = T(insFuture.slice(0, 1), 'a'), ins60 = T(insFuture.slice(0, 2), 'a'), ins90 = T(insFuture.slice(0, 3), 'a');
@@ -1874,8 +2021,8 @@ function fireDefaults() {
   const closedYs = allYs.filter(y => y < curYm);
   const baseYs = closedYs.length >= 2 ? closedYs.slice(-6) : allYs.slice(-6);
   const avgExp = baseYs.length ? Math.round(T(S.exp.filter(e => baseYs.includes(e.ym) && !isExcl(e)), 'a') / baseYs.length) : 12000;
-  const incYs = S.mon.filter(x => x.inc > 0).map(x => x.ym).sort((a, b) => a - b).slice(-6);
-  const avgInc = incYs.length ? Math.round(T(S.mon.filter(x => incYs.includes(x.ym)), 'inc') / incYs.length) : avgExp;
+  const incYs = allYs.filter(y => monInc(y) > 0).slice(-6);
+  const avgInc = incYs.length ? Math.round(incYs.reduce((s, y) => s + monInc(y), 0) / incYs.length) : (calcSalNet() > 0 ? Math.round(calcSalNet()) : avgExp);
   const estSave = Math.max(1000, Math.round((avgInc - avgExp) / 500) * 500 || 3000);
   return {
     exp: Math.max(3000, Math.round(avgExp / 100) * 100),
@@ -2775,58 +2922,223 @@ function donut(cs, tot) {
   <div class="lg">${seg.map(([c, v, col]) => { const act = sel && sel[0] === c, dim = sel && !act; return `<div class="lg-row ${act ? 'act' : dim ? 'dim' : ''}" data-dn="${encodeURIComponent(c)}"><span><i class="dot" style="background:${col}"></i>${esc(c)}</span><b>${Math.round(v / tot * 100)}%</b></div>` }).join('')}</div></div></div>`;
 }
 
-function fev(f, get) {
-  const T = String(f || '').replace(/^=/, '').match(/"[^"]*"|\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|(?:\d+\.?\d*|\.\d+)%?|[A-Z][A-Z0-9._]*(?=\()|\bTRUE\b|\bFALSE\b|<=|>=|<>|[-+*\/^(),<>=]/gi) || []; let i = 0;
-  const cn = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26) } return s }, cc = s => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0),
-    ref = s => { const [a, b] = s.replace(/\$/g, '').toUpperCase().split(':'), p = x => [cc(x.match(/[A-Z]+/)[0]), +x.match(/\d+/)[0]], A1 = p(a), B1 = b ? p(b) : A1, o = []; for (let r = A1[1]; r <= B1[1]; r++)for (let c = A1[0]; c <= B1[0]; c++)o.push(get(cn(c) + r)); return o };
-  let E, A, M, P, U, V;
-  E = () => { const a = A(), o = T[i]; if (['<', '<=', '>', '>=', '=', '<>'].includes(o)) { i++; const b = A(); return o == '<' ? a < b : o == '<=' ? a <= b : o == '>' ? a > b : o == '>=' ? a >= b : o == '=' ? a == b : a != b } return a };
-  A = () => { let a = M(); while (T[i] == '+' || T[i] == '-') { const o = T[i++], b = M(); a = o == '+' ? (+a || 0) + (+b || 0) : (+a || 0) - (+b || 0) } return a };
-  M = () => { let a = P(); while (T[i] == '*' || T[i] == '/') { const o = T[i++], b = P(); a = o == '*' ? (+a || 0) * (+b || 0) : ((+b || 0) ? (+a || 0) / (+b || 0) : 0) } return a };
-  P = () => { let a = U(); while (T[i] == '^') { i++; a = Math.pow(+a || 0, +U() || 0) } return a };
-  U = () => T[i] == '-' ? (i++, -(+U() || 0)) : T[i] == '+' ? (i++, +(+U() || 0)) : V();
+function fev(f, get, getSheet) {
+  const T = String(f || '').replace(/^=/, '').match(/"[^"]*"|(?:'[^']*'|[A-Za-z0-9_.\u0590-\u05FF]+)?!\$?[A-Z]{1,3}\$?\d*(?::\$?[A-Z]{1,3}\$?\d*)?|\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|(?:\d+\.?\d*|\.\d+)%?|[A-Z][A-Z0-9._]*(?=\()|\bTRUE\b|\bFALSE\b|<=|>=|<>|[-+*\/^(),<>=&]/gi) || [];
+  let i = 0;
+  const cn = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const cc = s => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0);
+  const readCell = (sh, addr) => {
+    if (sh && typeof getSheet === 'function') return getSheet(sh, addr);
+    return get(addr);
+  };
+  const ref = tok => {
+    let sh = null, body = tok;
+    const bang = tok.indexOf('!');
+    if (bang >= 0) {
+      sh = tok.slice(0, bang).replace(/^'|'$/g, '');
+      body = tok.slice(bang + 1);
+    }
+    const [a, b] = body.replace(/\$/g, '').toUpperCase().split(':');
+    const p = x => {
+      const mc = x.match(/[A-Z]+/), mr = x.match(/\d+/);
+      return [mc ? cc(mc[0]) : 1, mr ? +mr[0] : 0];
+    };
+    if (!b) return readCell(sh, a);
+    let [c1, r1] = p(a), [c2, r2] = p(b);
+    if (r1 === 0) r1 = 1;
+    if (r2 === 0) r2 = 500;
+    if (r2 - r1 > 1000) r2 = r1 + 1000;
+    if (c2 - c1 > 100) c2 = c1 + 100;
+    const rows = [];
+    for (let r = r1; r <= r2; r++) {
+      const row = [];
+      for (let c = c1; c <= c2; c++) row.push(readCell(sh, cn(c) + r));
+      rows.push(row);
+    }
+    rows._is2d = true;
+    return rows;
+  };
+  const flatVals = v => {
+    if (Array.isArray(v)) {
+      const out = [];
+      for (const x of v) { if (Array.isArray(x)) out.push(...x); else out.push(x); }
+      return out;
+    }
+    return [v];
+  };
+  const toNum = x => (typeof x === 'number' ? (Number.isFinite(x) ? x : 0) : typeof x === 'boolean' ? +x : (+String(x || '').replace(/,/g, '').trim() || 0));
+  const matchCrit = (val, crit) => {
+    if (typeof crit === 'number' || typeof crit === 'boolean') return val === crit || (typeof val === 'number' && val === +crit);
+    const cs = String(crit ?? '').trim();
+    const m = cs.match(/^(<=|>=|<>|<|>|=)(.*)$/);
+    if (m) {
+      const op = m[1], rhsRaw = m[2].trim(), rhsNum = parseFloat(rhsRaw), lhsNum = typeof val === 'number' ? val : parseFloat(String(val ?? '').trim());
+      const useNum = rhsRaw !== '' && !isNaN(rhsNum) && !isNaN(lhsNum);
+      const a = useNum ? lhsNum : String(val ?? '').toLowerCase();
+      const b = useNum ? rhsNum : rhsRaw.toLowerCase();
+      return op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b : op === '=' ? a === b : a !== b;
+    }
+    if (cs.includes('*') || cs.includes('?')) {
+      const rx = new RegExp('^' + cs.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+      return rx.test(String(val ?? ''));
+    }
+    if (cs !== '' && !isNaN(+cs) && typeof val === 'number') return val === +cs;
+    return String(val ?? '').trim().toLowerCase() === cs.toLowerCase();
+  };
+  const toSer = d => Math.round((d.getTime() - Date.UTC(1899, 11, 30)) / 864e5);
+  const fromSer = v => {
+    const n = toNum(v);
+    return new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 864e5);
+  };
+  let E, C, A, M, P, U, V;
+  E = () => { const a = C(), o = T[i]; if (['<', '<=', '>', '>=', '=', '<>'].includes(o)) { i++; const b = C(); return o == '<' ? a < b : o == '<=' ? a <= b : o == '>' ? a > b : o == '>=' ? a >= b : o == '=' ? a == b : a != b; } return a; };
+  C = () => { let a = A(); while (T[i] == '&') { i++; a = String(a ?? '') + String(A() ?? ''); } return a; };
+  A = () => { let a = M(); while (T[i] == '+' || T[i] == '-') { const o = T[i++], b = M(); a = o == '+' ? toNum(a) + toNum(b) : toNum(a) - toNum(b); } return a; };
+  M = () => { let a = P(); while (T[i] == '*' || T[i] == '/') { const o = T[i++], b = P(); a = o == '*' ? toNum(a) * toNum(b) : (toNum(b) ? toNum(a) / toNum(b) : 0); } return a; };
+  P = () => { let a = U(); while (T[i] == '^') { i++; a = Math.pow(toNum(a), toNum(U())); } return a; };
+  U = () => T[i] == '-' ? (i++, -toNum(U())) : T[i] == '+' ? (i++, +toNum(U())) : V();
   V = () => {
-    const t = T[i++]; if (!t) return 0; if (t == '(') { const v = E(); if (T[i] == ')') i++; return v }
+    const t = T[i++]; if (!t) return 0; if (t == '(') { const v = E(); if (T[i] == ')') i++; return v; }
     if (t.startsWith('"')) return t.slice(1, -1);
     if (/^(?:TRUE|FALSE)$/i.test(t)) return t.toUpperCase() === 'TRUE';
     if (/^\d|^\./.test(t)) return t.endsWith('%') ? parseFloat(t) / 100 : parseFloat(t);
     if (T[i] == '(' && /^[A-Z][A-Z0-9._]*$/i.test(t)) {
-      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',') i++; args.push(E()) } while (T[i] == ',') } if (T[i] == ')') i++; const n = t.toUpperCase(), fl = args.flat().map(x => +x || 0);
+      i++; const args = []; if (T[i] && T[i] != ')') { do { if (T[i] == ',' || T[i] == ';') i++; args.push(E()); } while (T[i] == ',' || T[i] == ';'); } if (T[i] == ')') i++;
+      const n = t.toUpperCase(), fl = args.flatMap(flatVals).map(toNum);
       if (n == 'SUM') return fl.reduce((s, x) => s + x, 0);
       if (n == 'AVERAGE') return fl.length ? fl.reduce((s, x) => s + x, 0) / fl.length : 0;
       if (n == 'MAX') return fl.length ? Math.max(...fl) : 0;
       if (n == 'MIN') return fl.length ? Math.min(...fl) : 0;
       if (n == 'IF') return args[0] ? args[1] : (args[2] ?? 0);
-      if (n == 'IFS') { for (let j = 0; j < args.length - 1; j += 2) if (args[j]) return args[j + 1]; return 0 }
-      if (n == 'AND') return args.flat().every(Boolean);
-      if (n == 'OR') return args.flat().some(Boolean);
+      if (n == 'IFS') { for (let j = 0; j < args.length - 1; j += 2) if (args[j]) return args[j + 1]; return 0; }
+      if (n == 'AND') return args.flatMap(flatVals).every(Boolean);
+      if (n == 'OR') return args.flatMap(flatVals).some(Boolean);
       if (n == 'NOT') return !args[0];
-      if (n == 'XOR') return args.flat().filter(Boolean).length % 2 === 1;
-      if (n == 'IFERROR') return Number.isFinite(+args[0]) && args[0] !== '' ? args[0] : (args[1] ?? 0);
-      if (n == 'ABS') return Math.abs(+args[0] || 0);
-      if (n == 'INT') return Math.floor(+args[0] || 0);
-      if (n == 'TRUNC') return Math.trunc(+args[0] || 0);
-      if (n == 'SIGN') return Math.sign(+args[0] || 0);
-      if (n == 'ROUND') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.round(Math.abs(v) * f10) / f10 }
-      if (n == 'ROUNDUP') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.ceil(Math.abs(v) * f10) / f10 }
-      if (n == 'ROUNDDOWN') { const v = +args[0] || 0, f10 = Math.pow(10, +args[1] || 0); return (v < 0 ? -1 : 1) * Math.floor(Math.abs(v) * f10) / f10 }
-      if (n == 'FLOOR' || n == 'FLOOR.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.floor(v / s) * s : 0 }
-      if (n == 'CEILING' || n == 'CEILING.MATH') { const v = +args[0] || 0, s = +args[1] || 1; return s ? Math.ceil(v / s) * s : 0 }
-      if (n == 'MOD') { const a = +args[0] || 0, b = +args[1] || 0; return b ? a - b * Math.floor(a / b) : 0 }
-      if (n == 'POWER') return Math.pow(+args[0] || 0, +args[1] || 0);
-      if (n == 'SQRT') return Math.sqrt(Math.max(0, +args[0] || 0));
-      if (n == 'SUMPRODUCT') { const arrs = args.map(a => Array.isArray(a) ? a : [a]), len = arrs[0] ? arrs[0].length : 0; let s = 0; for (let k = 0; k < len; k++) s += arrs.reduce((p, a) => p * (+a[k] || 0), 1); return s }
-      if (n == 'COUNT') return args.flat().filter(x => typeof x === 'number' && Number.isFinite(x)).length;
-      if (n == 'COUNTA') return args.flat().filter(x => x !== '' && x !== null && x !== undefined).length;
+      if (n == 'XOR') return args.flatMap(flatVals).filter(Boolean).length % 2 === 1;
+      if (n == 'IFERROR' || n == 'IFNA') return (args[0] !== undefined && args[0] !== null && args[0] !== '' && !(typeof args[0] === 'number' && !Number.isFinite(args[0]))) ? args[0] : (args[1] ?? 0);
+      if (n == 'CHOOSE') { const idx = Math.trunc(toNum(args[0])); return (idx >= 1 && idx < args.length) ? args[idx] : 0; }
+      if (n == 'ABS') return Math.abs(toNum(args[0]));
+      if (n == 'INT') return Math.floor(toNum(args[0]));
+      if (n == 'TRUNC') return Math.trunc(toNum(args[0]));
+      if (n == 'SIGN') return Math.sign(toNum(args[0]));
+      if (n == 'VALUE') return toNum(args[0]);
+      if (n == 'ROUND') { const v = toNum(args[0]), f10 = Math.pow(10, toNum(args[1])); return (v < 0 ? -1 : 1) * Math.round(Math.abs(v) * f10) / f10; }
+      if (n == 'ROUNDUP') { const v = toNum(args[0]), f10 = Math.pow(10, toNum(args[1])); return (v < 0 ? -1 : 1) * Math.ceil(Math.abs(v) * f10) / f10; }
+      if (n == 'ROUNDDOWN') { const v = toNum(args[0]), f10 = Math.pow(10, toNum(args[1])); return (v < 0 ? -1 : 1) * Math.floor(Math.abs(v) * f10) / f10; }
+      if (n == 'FLOOR' || n == 'FLOOR.MATH') { const v = toNum(args[0]), s = toNum(args[1]) || 1; return s ? Math.floor(v / s) * s : 0; }
+      if (n == 'CEILING' || n == 'CEILING.MATH') { const v = toNum(args[0]), s = toNum(args[1]) || 1; return s ? Math.ceil(v / s) * s : 0; }
+      if (n == 'MOD') { const a = toNum(args[0]), b = toNum(args[1]); return b ? a - b * Math.floor(a / b) : 0; }
+      if (n == 'POWER') return Math.pow(toNum(args[0]), toNum(args[1]));
+      if (n == 'SQRT') return Math.sqrt(Math.max(0, toNum(args[0])));
+      if (n == 'SUMPRODUCT') { const arrs = args.map(flatVals), len = arrs[0] ? arrs[0].length : 0; let s = 0; for (let k = 0; k < len; k++) s += arrs.reduce((p, a) => p * toNum(a[k]), 1); return s; }
+      if (n == 'COUNT') return args.flatMap(flatVals).filter(x => typeof x === 'number' && Number.isFinite(x)).length;
+      if (n == 'COUNTA') return args.flatMap(flatVals).filter(x => x !== '' && x !== null && x !== undefined).length;
       if (n == 'ISBLANK') return args[0] === '' || args[0] === null || args[0] === undefined;
       if (n == 'ISNUMBER') return typeof args[0] === 'number' && Number.isFinite(args[0]);
-      return 0
+      if (n == 'SUMIF') {
+        const rng = flatVals(args[0]), crit = args[1], srng = args.length >= 3 ? flatVals(args[2]) : rng;
+        let s = 0;
+        for (let k = 0; k < rng.length; k++) if (matchCrit(rng[k], crit)) s += toNum(srng[k]);
+        return s;
+      }
+      if (n == 'AVERAGEIF') {
+        const rng = flatVals(args[0]), crit = args[1], arng = args.length >= 3 ? flatVals(args[2]) : rng;
+        let s = 0, cnt = 0;
+        for (let k = 0; k < rng.length; k++) if (matchCrit(rng[k], crit)) { s += toNum(arng[k]); cnt++; }
+        return cnt ? s / cnt : 0;
+      }
+      if (n == 'COUNTIF') {
+        const rng = flatVals(args[0]), crit = args[1];
+        let cnt = 0;
+        for (let k = 0; k < rng.length; k++) if (matchCrit(rng[k], crit)) cnt++;
+        return cnt;
+      }
+      if (n == 'SUMIFS') {
+        const srng = flatVals(args[0]);
+        let s = 0;
+        for (let k = 0; k < srng.length; k++) {
+          let ok = true;
+          for (let j = 1; j < args.length - 1; j += 2) {
+            const cr = flatVals(args[j]);
+            if (!matchCrit(cr[k], args[j + 1])) { ok = false; break; }
+          }
+          if (ok) s += toNum(srng[k]);
+        }
+        return s;
+      }
+      if (n == 'COUNTIFS') {
+        const len = args.length >= 2 ? flatVals(args[0]).length : 0;
+        let cnt = 0;
+        for (let k = 0; k < len; k++) {
+          let ok = true;
+          for (let j = 0; j < args.length - 1; j += 2) {
+            const cr = flatVals(args[j]);
+            if (!matchCrit(cr[k], args[j + 1])) { ok = false; break; }
+          }
+          if (ok) cnt++;
+        }
+        return cnt;
+      }
+      if (n == 'VLOOKUP') {
+        const key = args[0], tbl = Array.isArray(args[1]) && args[1]._is2d ? args[1] : [flatVals(args[1])], colIdx = Math.trunc(toNum(args[2])) - 1, approx = args.length >= 4 ? !!args[3] : true;
+        if (colIdx < 0) return 0;
+        if (!approx) {
+          for (const r of tbl) if (matchCrit(r[0], key)) return r[colIdx] ?? 0;
+          return 0;
+        }
+        let best = 0;
+        for (const r of tbl) if (r[0] !== '' && r[0] !== null && r[0] !== undefined && r[0] <= key) best = r[colIdx] ?? 0;
+        return best;
+      }
+      if (n == 'HLOOKUP') {
+        const key = args[0], tbl = Array.isArray(args[1]) && args[1]._is2d ? args[1] : [flatVals(args[1])], rowIdx = Math.trunc(toNum(args[2])) - 1;
+        if (rowIdx < 0 || !tbl[0] || !tbl[rowIdx]) return 0;
+        for (let c = 0; c < tbl[0].length; c++) if (matchCrit(tbl[0][c], key)) return tbl[rowIdx][c] ?? 0;
+        return 0;
+      }
+      if (n == 'MATCH') {
+        const key = args[0], arr = flatVals(args[1]), tp = args.length >= 3 ? toNum(args[2]) : 1;
+        if (tp === 0) {
+          for (let k = 0; k < arr.length; k++) if (matchCrit(arr[k], key)) return k + 1;
+          return 0;
+        }
+        let best = 0;
+        for (let k = 0; k < arr.length; k++) if (arr[k] !== '' && arr[k] !== null && (tp > 0 ? arr[k] <= key : arr[k] >= key)) best = k + 1;
+        return best;
+      }
+      if (n == 'INDEX') {
+        const arr = args[0], r = Math.trunc(toNum(args[1])) - 1, c = args.length >= 3 ? Math.trunc(toNum(args[2])) - 1 : 0;
+        if (Array.isArray(arr) && arr._is2d) return (arr[r] && arr[r][c] !== undefined) ? arr[r][c] : 0;
+        const flA = flatVals(arr);
+        return flA[r >= 0 ? r : 0] ?? 0;
+      }
+      if (n == 'XLOOKUP') {
+        const key = args[0], lArr = flatVals(args[1]), rArr = flatVals(args[2]), fb = args.length >= 4 ? args[3] : 0;
+        for (let k = 0; k < lArr.length; k++) if (matchCrit(lArr[k], key)) return rArr[k] ?? fb;
+        return fb;
+      }
+      if (n == 'DATE') {
+        const d = new Date(Date.UTC(Math.trunc(toNum(args[0])), Math.trunc(toNum(args[1])) - 1, Math.trunc(toNum(args[2]))));
+        return toSer(d);
+      }
+      if (n == 'TODAY') { const now = new Date(); return toSer(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))); }
+      if (n == 'YEAR') return fromSer(args[0]).getUTCFullYear();
+      if (n == 'MONTH') return fromSer(args[0]).getUTCMonth() + 1;
+      if (n == 'DAY') return fromSer(args[0]).getUTCDate();
+      if (n == 'EDATE') {
+        const d = fromSer(args[0]), m = Math.trunc(toNum(args[1]));
+        return toSer(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m, d.getUTCDate())));
+      }
+      if (n == 'EOMONTH') {
+        const d = fromSer(args[0]), m = Math.trunc(toNum(args[1]));
+        return toSer(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m + 1, 0)));
+      }
+      return 0;
     }
-    return t.includes(':') ? ref(t) : get(t.replace(/\$/g, '').toUpperCase())
+    return (t.includes(':') || t.includes('!')) ? ref(t) : get(t.replace(/\$/g, '').toUpperCase());
   };
   return E();
 }
-
 function extractExtra(wb) {
   const bud = {}, sal = {};
   const bs = wb.Sheets['תקציב'];
@@ -2908,7 +3220,7 @@ function salCalc(ov) {
       const c = C[a];
       if (!c) return 0;
       vis.add(a);
-      const res = c.f ? fev(c.f, get) : (typeof c.v == 'number' ? c.v : 0);
+      const res = c.f ? fev(c.f, get) : (typeof c.v == 'number' ? c.v : num(c.v));
       m[a] = typeof res === 'number' && Number.isFinite(res) ? res : (typeof res === 'boolean' ? +res : 0);
       vis.delete(a);
       return m[a];
@@ -2916,8 +3228,97 @@ function salCalc(ov) {
   return get;
 }
 
-function salMap() {
-  const C = S.sal; if (!C) return null;
+function mapSalCells(C) {
+  if (!C || typeof C !== 'object') return null;
+  if (C.B4 && C.A8 && C.B34 && C.B40) {
+    const shMain = [8, 9, 10, 11, 12, 13, 14]
+      .map(r => ({ n: String((C['A' + r] && C['A' + r].v) || '').trim(), cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'shift' }))
+      .filter(s => s.n);
+    const exItems = [19, 20, 21]
+      .map(r => ({ n: String((C['A' + r] && C['A' + r].v) || '').trim(), cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'ex' }))
+      .filter(s => s.n);
+    const ad = [26, 27, 28, 29]
+      .map(r => ({ n: String((C['A' + r] && C['A' + r].v) || '').trim(), a: 'B' + r }))
+      .filter(x => x.n);
+    const ded = [35, 36, 37, 38, 39]
+      .map(r => ({ n: String((C['A' + r] && C['A' + r].v) || '').trim(), a: 'B' + r, abs: true }))
+      .filter(x => x.n);
+    return {
+      layout: 'vert2026',
+      wage: 'B4',
+      sh: [...shMain, ...exItems],
+      mainCount: shMain.length,
+      exCount: exItems.length,
+      shiftTot: 'E15',
+      exTot: 'E22',
+      ad,
+      addTot: 'B30',
+      ded,
+      gross: 'B34',
+      net: 'B40'
+    };
+  }
+  // Dynamic vertical layout detection (if rows shifted in Drive)
+  const keysA = Object.keys(C).filter(k => /^[A-E]\d+$/.test(k))
+    .sort((a, b) => (+a.slice(1) - +b.slice(1)) || a[0].localeCompare(b[0]));
+  const txtOf = k => String((C[k] && C[k].v) ?? '').trim();
+  const findRowA = (rx, minR = 1) => {
+    const k = keysA.find(a => a[0] === 'A' && +a.slice(1) >= minR && rx.test(txtOf(a)));
+    return k ? +k.slice(1) : 0;
+  };
+  const wageHdr = keysA.find(a => /שכר לשעה/.test(txtOf(a)));
+  const rShiftStart = findRowA(/משמרת בוקר/) || (findRowA(/סוג משמרת/) ? findRowA(/סוג משמרת/) + 1 : 0);
+  const rGross = findRowA(/שכר ברוטו|^ברוטו/);
+  const rNet = findRowA(/שכר נטו|נטו לתשלום/, rGross || 1);
+  if (rShiftStart && rGross && rNet) {
+    const wCol = wageHdr ? wageHdr[0] : 'B', wRow = wageHdr ? +wageHdr.slice(1) : 3;
+    const wage = C[wCol + (wRow + 1)] ? (wCol + (wRow + 1)) : (wageHdr ? wCol + (wRow + 1) : 'B4');
+    const rShiftEnd = findRowA(/סה["״]?כ משמרות/, rShiftStart) || (rShiftStart + 7);
+    const shMain = [];
+    for (let r = rShiftStart; r < rShiftEnd; r++) {
+      const nm = txtOf('A' + r);
+      if (nm) shMain.push({ n: nm, cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'shift' });
+    }
+    const rExHdr = findRowA(/סוג כוננות/, rShiftEnd);
+    const rExEnd = rExHdr ? (findRowA(/סה["״]?כ כוננ/, rExHdr + 1) || (rExHdr + 4)) : 0;
+    const exItems = [];
+    if (rExHdr) {
+      for (let r = rExHdr + 1; r < rExEnd; r++) {
+        const nm = txtOf('A' + r);
+        if (nm) exItems.push({ n: nm, cA: 'B' + r, rA: 'D' + r, tA: 'E' + r, grp: 'ex' });
+      }
+    }
+    const rAdHdr = findRowA(/רכיב תוספת/, rExEnd || rShiftEnd);
+    const rAdEnd = rAdHdr ? (findRowA(/סה["״]?כ תוספ/, rAdHdr + 1) || (rAdHdr + 5)) : 0;
+    const ad = [];
+    if (rAdHdr) {
+      for (let r = rAdHdr + 1; r < rAdEnd; r++) {
+        const nm = txtOf('A' + r);
+        if (nm) ad.push({ n: nm, a: 'B' + r });
+      }
+    }
+    const ded = [];
+    for (let r = rGross + 1; r < rNet; r++) {
+      const nm = txtOf('A' + r);
+      if (nm) ded.push({ n: nm, a: 'B' + r, abs: true });
+    }
+    if (shMain.length) {
+      return {
+        layout: 'vert2026',
+        wage,
+        sh: [...shMain, ...exItems],
+        mainCount: shMain.length,
+        exCount: exItems.length,
+        shiftTot: 'E' + rShiftEnd,
+        exTot: rExEnd ? 'E' + rExEnd : '',
+        ad,
+        addTot: rAdEnd ? 'B' + rAdEnd : '',
+        ded,
+        gross: 'B' + rGross,
+        net: 'B' + rNet
+      };
+    }
+  }
   const L = 'KLMNOPQR';
   const keys = Object.keys(C).filter(a => /^[K-R]\d+$/.test(a) && +a.slice(1) >= 35 && +a.slice(1) <= 95)
     .sort((a, b) => (+a.slice(1) - +b.slice(1)) || (L.indexOf(a[0]) - L.indexOf(b[0])));
@@ -2957,7 +3358,79 @@ function salMap() {
     net: netCol + (r3 + 1)
   };
 }
-
+function ensureVert2026Formulas(C, M) {
+  if (!C || !M || M.layout !== 'vert2026') return;
+  const hasVal = k => C[k] && (C[k].f || (typeof C[k].v === 'number' && Number.isFinite(C[k].v) && C[k].v !== 0));
+  if (!hasVal(M.wage)) C[M.wage] = { v: 70.61 };
+  const wageNum = C[M.wage].f ? 0 : num(C[M.wage].v);
+  if (typeof C[M.wage].v === 'string' && wageNum > 0) C[M.wage].v = wageNum;
+  if (!hasVal('D4')) C['D4'] = { v: 58 };
+  if (!hasVal('E4')) C['E4'] = { v: 665.5 };
+  const mainMult = [
+    `IF(SUM(${M.sh[0]?.cA || 'B8'}:${M.sh[Math.max(0, M.mainCount - 1)]?.cA || 'B14'})+${M.sh[M.mainCount]?.cA ? 'B22' : '0'}>=6,8.4,8)`,
+    '10.8', '12',
+    `IF(SUM(${M.sh[0]?.cA || 'B8'}:${M.sh[Math.max(0, M.mainCount - 1)]?.cA || 'B14'})+${M.sh[M.mainCount]?.cA ? 'B22' : '0'}>=6,8.8,8)`,
+    '13.6', '16', '15'
+  ];
+  const exMult = ['8*(2/3)', '8*(6/7)', '14'];
+  M.sh.forEach((s, idx) => {
+    const r = +(s.cA.match(/\d+/) || [0])[0];
+    if (!r) return;
+    if (!C[s.cA]) C[s.cA] = { v: 0 };
+    const cCol = 'C' + r;
+    if (!hasVal(cCol)) {
+      const f = idx < M.mainCount ? (mainMult[idx] || '8') : (exMult[idx - M.mainCount] || '8');
+      C[cCol] = { f };
+    }
+    if (!hasVal(s.rA)) C[s.rA] = { f: `$${M.wage[0]}$${M.wage.slice(1)}*${cCol}` };
+    if (!hasVal(s.tA)) C[s.tA] = { f: `${s.cA}*${s.rA}` };
+  });
+  if (M.mainCount > 0 && M.shiftTot) {
+    const r0 = M.sh[0].cA.slice(1), r1 = M.sh[M.mainCount - 1].cA.slice(1);
+    const bTot = 'B' + M.shiftTot.slice(1);
+    if (!hasVal(bTot)) C[bTot] = { f: `SUM(B${r0}:B${r1})` };
+    if (!hasVal(M.shiftTot)) C[M.shiftTot] = { f: `SUM(E${r0}:E${r1})` };
+  }
+  if (M.exCount > 0 && M.exTot) {
+    const r0 = M.sh[M.mainCount].cA.slice(1), r1 = M.sh[M.sh.length - 1].cA.slice(1);
+    const bTot = 'B' + M.exTot.slice(1);
+    if (!hasVal(bTot)) C[bTot] = { f: `SUM(B${r0}:B${r1})` };
+    if (!hasVal(M.exTot)) C[M.exTot] = { f: `SUM(E${r0}:E${r1})` };
+  }
+  if (M.ad.length && M.addTot) {
+    const r0 = M.ad[0].a.slice(1), r1 = M.ad[M.ad.length - 1].a.slice(1);
+    if (!hasVal(M.addTot)) C[M.addTot] = { f: `SUM(B${r0}:B${r1})` };
+  }
+  if (M.gross && !hasVal(M.gross)) {
+    const parts = [M.shiftTot, M.exTot, M.addTot].filter(Boolean);
+    if (parts.length) C[M.gross] = { f: parts.join('+') };
+  }
+  const gRef = M.gross || 'B34';
+  const addRef = M.addTot || 'B30';
+  const pensBaseAd = M.ad[0]?.a || 'B26';
+  const gemelAds = M.ad.slice(1).map(x => x.a).join('+') || 'B27+B28+B29';
+  const shCntRef = M.shiftTot ? 'B' + M.shiftTot.slice(1) : 'B15';
+  const exCntRef = M.exTot ? 'B' + M.exTot.slice(1) : '0';
+  const dedFormulas = [
+    `-(${gRef}-${addRef}+${pensBaseAd})*0.07`,
+    `-((${shCntRef}+${exCntRef})*8*$${M.wage[0]}$${M.wage.slice(1)})*0.025`,
+    `-(${gemelAds})*0.05`,
+    `=-MAX(0,IF(${gRef}<=7010,${gRef}*0.1,IF(${gRef}<=10060,701+(${gRef}-7010)*0.14,IF(${gRef}<=16150,1128+(${gRef}-10060)*0.2,2346+(${gRef}-16150)*0.31)))-$E$4-0.0245*(${gRef}-236))-IF(${gRef}<=7703,${gRef}*0.0427,328.92+(${gRef}-7703)*0.12)`.slice(1),
+    '-$D$4'
+  ];
+  M.ded.forEach((d, idx) => {
+    if (!hasVal(d.a) && dedFormulas[idx]) C[d.a] = { f: dedFormulas[idx] };
+  });
+  if (M.net && !hasVal(M.net)) {
+    const lastDed = M.ded.length ? M.ded[M.ded.length - 1].a.slice(1) : gRef.slice(1);
+    C[M.net] = { f: `SUM(${gRef}:B${lastDed})` };
+  }
+}
+function salMap() {
+  const M = mapSalCells(S.sal);
+  if (M && M.layout === 'vert2026') ensureVert2026Formulas(S.sal, M);
+  return M;
+}
 function getSalBaseInfo(M, base) {
   const w0 = +base(M.wage) || 0;
   const baseC = M.sh.map(s => +base(s.cA) || 0);
@@ -3138,7 +3611,10 @@ async function syncSalDrive(mode = 'pull') {
 }
 
 function sl() {
-  const M = salMap(); if (!M) return `<div class="card"><p>לא נמצא מחשבון השכר בגיליון ראשי של קובץ ההוצאות.${S.exp.length ? '' : ' סנכרן עם הדרייב פעם אחת לשמירה קבועה במכשיר.'}</p></div>`;
+  const M = salMap(); if (!M) {
+    const errTxt = S.salCpErr ? esc(S.salCpErr) : `לא נמצא מחשבון השכר בקובץ ${esc(APP_CONFIG.salCpFileName)}.${S.exp.length ? '' : ' סנכרן עם הדרייב פעם אחת לשמירה קבועה במכשיר.'}`;
+    return `<div class="card"><p>${errTxt}</p><button class="go" data-sync style="margin-top:10px">סנכרן עכשיו</button></div>`;
+  }
   const base = salCalc({}), bi = getSalBaseInfo(M, base), w0 = bi.w0;
   ensureSalSv(M, bi);
   const ov = { [M.wage]: +sv.w || w0 }; M.sh.forEach((s, k) => ov[s.cA] = sv.c[k]);
@@ -3149,11 +3625,11 @@ function sl() {
     exTot = exSh.reduce((sum, s) => sum + g(s.tA), 0),
     mg = M.sh.map((s, k) => salCalc({ ...ov, [s.cA]: sv.c[k] + 1 })(M.net) - n);
   const shRow = (s, k) => `<div class="row" style="align-items:center;padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(s.n)}</b><div class="mut">${fmt(g(s.rA))} ${s.n.includes('כוננות') ? 'לכוננות' : 'למשמרת'} · נטו נוסף ${fmt(mg[k])}</div></div><div class="stp"><button class="chip2" data-sc="${k}:-1">−</button><b>${sv.c[k]}</b><button class="chip2" data-sc="${k}:1">+</button></div><b style="min-width:72px;text-align:end">${fmt(g(s.tA))}</b></div>`;
-  return [`<div class="sl-float" id="slf" data-up-top><span style="font-size:13px;font-weight:700">נטו חזוי: <b class="pos" style="font-size:15px">${fmt(n)}</b></span>${Math.abs(diff) >= 1 ? `<span class="chip ${diff < 0 ? 'bad' : ''}" style="padding:2px 9px;font-size:11.5px">${diff > 0 ? '+' : ''}${fmt(diff)}</span>` : `<span class="mut" style="font-size:11.5px">${cnt} משמרות${exCnt ? ` · ${exCnt} כוננויות` : ''}</span>`}</div>`,
+  return [`${S.salCpErr ? `<div class="bn"><span>${esc(S.salCpErr)}</span><button data-sync>סנכרן</button></div>` : ''}<div class="sl-float" id="slf" data-up-top><span style="font-size:13px;font-weight:700">נטו חזוי: <b class="pos" style="font-size:15px">${fmt(n)}</b></span>${Math.abs(diff) >= 1 ? `<span class="chip ${diff < 0 ? 'bad' : ''}" style="padding:2px 9px;font-size:11.5px">${diff > 0 ? '+' : ''}${fmt(diff)}</span>` : `<span class="mut" style="font-size:11.5px">${cnt} משמרות${exCnt ? ` · ${exCnt} כוננויות` : ''}</span>`}</div>`,
   `<div class="card hg pw-sal-hero"><div class="lb">מחשבון שכר וסימולטור משמרות</div><div class="lb">שכר נטו חזוי</div><div class="big">${fmt(n)}</div><span class="chip">${fmt(gr)} ברוטו</span><div class="row s" style="margin-top:10px"><span class="lb">בקובץ האקסל כרגע</span><b>${fmt(n0)}</b></div></div>`,
   `<div class="card"><h2>משמרות החודש</h2><span class="lb">נשמר אוטומטית גם באופליין ומגובה ברקע · לא משנה את האקסל</span>${mainSh.map((s, k) => shRow(s, k)).join('')}${exSh.length ? `<div class="lb" style="margin-top:12px;margin-bottom:4px">כוננויות ושבת לילה</div>${exSh.map((s, j) => shRow(s, M.mainCount + j)).join('')}` : ''}
   <div class="row" style="align-items:center;margin-top:8px"><span class="lb">שכר לשעה</span><input type="number" step="0.01" data-sw value="${ov[M.wage]}"></div><button class="chip2" data-sreset style="margin-top:8px">אפס לערכי האקסל</button></div>`,
-  `<div class="card"><h2>פירוט</h2><div class="row s"><span>משמרות (${cnt})</span><b>${fmt(g(M.shiftTot))}</b></div>${exSh.length ? `${exSh.map((x, j) => `<div class="row s mut"><span>${esc(x.n)} (${sv.c[M.mainCount + j]})</span><span>${fmt(g(x.tA))}</span></div>`).join('')}<div class="row s"><span>סה״כ כוננויות ושבת לילה (${exCnt})</span><b>${fmt(exTot)}</b></div>` : ''}${M.ad.map(x => `<div class="row s mut"><span>${esc(x.n)}</span><span>${fmt(g(x.a))}</span></div>`).join('')}<div class="row s"><span>סה״כ הוספות</span><b>${fmt(g(M.addTot))}</b></div><div class="row" style="border-top:1px solid var(--line)"><b>ברוטו</b><b>${fmt(gr)}</b></div>${M.ded.map(x => `<div class="row s"><span>${esc(x.n)}</span><b class="neg">${fmt(g(x.a))}</b></div>`).join('')}<div class="row" style="border-top:1px solid var(--line)"><b>שכר נטו</b><b class="pos">${fmt(n)}</b></div></div>`,
+  `<div class="card"><h2>פירוט</h2><div class="row s"><span>משמרות (${cnt})</span><b>${fmt(g(M.shiftTot))}</b></div>${exSh.length ? `${exSh.map((x, j) => `<div class="row s mut"><span>${esc(x.n)} (${sv.c[M.mainCount + j]})</span><span>${fmt(g(x.tA))}</span></div>`).join('')}<div class="row s"><span>סה״כ כוננויות ושבת לילה (${exCnt})</span><b>${fmt(exTot)}</b></div>` : ''}${M.ad.map(x => `<div class="row s mut"><span>${esc(x.n)}</span><span>${fmt(g(x.a))}</span></div>`).join('')}<div class="row s"><span>סה״כ הוספות</span><b>${fmt(g(M.addTot))}</b></div><div class="row" style="border-top:1px solid var(--line)"><b>ברוטו</b><b>${fmt(gr)}</b></div>${M.ded.map(x => `<div class="row s"><span>${esc(x.n)}</span><b class="neg">${fmt(x.abs ? Math.abs(+g(x.a) || 0) : g(x.a))}</b></div>`).join('')}<div class="row" style="border-top:1px solid var(--line)"><b>שכר נטו</b><b class="pos">${fmt(n)}</b></div></div>`,
   `<div class="card"><h2>תובנות</h2><div class="row s"><span class="lb">ניכויים מהברוטו</span><b>${gr ? ((1 - n / gr) * 100).toFixed(1) : 0}%</b></div><div class="row s"><span class="lb">נטו ממוצע למשמרת</span><b>${cnt ? fmt(n / cnt) : '—'}</b></div></div>`].join('');
 }
 
@@ -3229,7 +3705,7 @@ async function quotes() {
     if (n || matchedAny) {
       S.qt = new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
       saveSnap();
-      if (S.tab === 'inv' || S.tab === 'home') draw(true);
+      if (S.tab === 'inv' || S.tab === 'home') drawKeepScroll();
     }
   } catch (e) {
     if (e && e.name === 'AbortError') return;
@@ -3291,6 +3767,7 @@ document.addEventListener('change', e => {
       ensureSalSv(M, bi);
       sv.w = nw > 0 ? nw : bi.w0;
       commitSalSv(bi);
+      scheduleSalCpSync();
       draw(true);
     }
   }
@@ -3322,6 +3799,476 @@ function cpUrlOf(raw) {
   if (/^www\./i.test(s)) return 'https://' + s;
   return '';
 }
+const SALCP_META_KEY = 'salcp_drive_meta';
+const SALCP_DIRTY_KEY = 'salcp_dirty_push';
+let salCpDriveMeta = null, salCpPushTimer = 0, salCpSyncBusy = false, salCpPendingPush = false;
+try { salCpDriveMeta = JSON.parse(ls(SALCP_META_KEY) || 'null') || null; } catch (e) { salCpDriveMeta = null; }
+if (ls(SALCP_DIRTY_KEY) === '1') salCpPendingPush = true;
+
+async function findFolderByName(name, parentId = '') {
+  const safe = String(name || '').replace(/'/g, "\\'");
+  let q = `name='${safe}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+  if (parentId) q += ` and '${parentId}' in parents`;
+  const res = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true&q=' + encodeURIComponent(q));
+  if (!res.ok) return '';
+  const data = await res.json();
+  return (data.files && data.files[0] && data.files[0].id) || '';
+}
+
+async function resolveFinanceFolderId(allowCreate = false) {
+  const rootId = await findFolderByName(APP_CONFIG.receiptsRootFolder, '');
+  if (!rootId) return '';
+  const finId = await findFolderByName(APP_CONFIG.financeSubFolder, rootId);
+  if (finId) return finId;
+  if (!allowCreate) return '';
+  const cRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: APP_CONFIG.financeSubFolder, mimeType: 'application/vnd.google-apps.folder', parents: [rootId] })
+  });
+  if (!cRes.ok) return '';
+  const created = await cRes.json();
+  return created && created.id ? created.id : '';
+}
+
+async function findSalCpDriveFile(finFolderId) {
+  const rawName = String(APP_CONFIG.salCpFileName || 'שכר_וקופונים.xlsx');
+  const baseName = rawName.replace(/\.[^.]+$/, '');
+  const safeFile = rawName.replace(/'/g, "\\'");
+  const safeBase = baseName.replace(/'/g, "\\'");
+  const fields = 'files(id,name,mimeType,parents,modifiedTime,md5Checksum)';
+  const queries = [];
+  if (finFolderId) {
+    queries.push(`name='${safeFile}' and trashed=false and mimeType!='application/vnd.google-apps.folder' and '${finFolderId}' in parents`);
+    queries.push(`name contains '${safeBase}' and trashed=false and mimeType!='application/vnd.google-apps.folder' and '${finFolderId}' in parents`);
+  }
+  queries.push(`name='${safeFile}' and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
+  queries.push(`name contains '${safeBase}' and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
+  for (const q of queries) {
+    const listRes = await driveFetchWithRetry('https://www.googleapis.com/drive/v3/files?fields=' + encodeURIComponent(fields) + '&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=' + encodeURIComponent('modifiedTime desc') + '&q=' + encodeURIComponent(q));
+    const l = await listRes.json();
+    if (l.error) { const e = new Error(l.error.message || 'שגיאת Google Drive'); e.code = l.error.code; throw e; }
+    if (l.files && l.files.length) return l.files[0];
+  }
+  return null;
+}
+
+async function getSalCpBuffer(kind = 'salcp') {
+  const finFolderId = await resolveFinanceFolderId(false);
+  const f0 = await findSalCpDriveFile(finFolderId);
+  if (!f0) throw new Error('לא נמצא קובץ ' + APP_CONFIG.salCpFileName + ' בתיקיית ' + APP_CONFIG.receiptsRootFolder + '/' + APP_CONFIG.financeSubFolder);
+  salCpDriveMeta = { fileId: f0.id, mimeType: f0.mimeType || '', folderId: finFolderId || (f0.parents && f0.parents[0]) || '' };
+  ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
+  if (kind) {
+    const sig = 'p6|' + f0.id + '|' + (f0.md5Checksum || f0.modifiedTime || '');
+    if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null;
+    fileSig[kind] = sig;
+  }
+  const isGS = f0.mimeType === 'application/vnd.google-apps.spreadsheet';
+  const dlUrl = isGS
+    ? 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '/export?mimeType=' + encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') + '&supportsAllDrives=true'
+    : 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '?alt=media&supportsAllDrives=true';
+  const mediaRes = await driveFetchWithRetry(dlUrl);
+  if (!mediaRes.ok) throw new Error('שגיאה בהורדת ' + APP_CONFIG.salCpFileName + ' (' + mediaRes.status + ')');
+  return mediaRes.arrayBuffer();
+}
+
+function parseSalCpBuffer(buffer) {
+  if (typeof XLSX === 'undefined') throw new Error('ספריית האקסל עדיין נטענת');
+  const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+  const sal = {};
+  const swsName = wb.SheetNames.find(n => n.trim() === 'מחשבון שכר') || wb.SheetNames.find(n => n.includes('מחשבון שכר'));
+  const sws = swsName ? wb.Sheets[swsName] : null;
+  if (sws) {
+    const rng = sws['!ref'] ? XLSX.utils.decode_range(sws['!ref']) : { e: { r: 60 } };
+    const maxR = Math.max(45, Math.min(120, (rng.e && rng.e.r ? rng.e.r + 1 : 60)));
+    for (let r = 1; r <= maxR; r++) {
+      for (const col of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']) {
+        const cell = sws[col + r];
+        if (cell && (cell.v !== undefined || cell.f !== undefined)) {
+          sal[col + r] = { v: cell.v, f: cell.f };
+        }
+      }
+    }
+  }
+  const cwsName = wb.SheetNames.find(n => n.trim() === 'קופונים') || wb.SheetNames.find(n => n.includes('קופונים'));
+  const cws = cwsName ? wb.Sheets[cwsName] : null;
+  const _salM = mapSalCells(sal); if (_salM) ensureVert2026Formulas(sal, _salM); if (!sws || !Object.keys(sal).length || !_salM) throw new Error('לא נמצא גיליון "מחשבון שכר" תקין בקובץ ' + APP_CONFIG.salCpFileName + ' (גיליונות: ' + (wb.SheetNames || []).join(', ') + ')');
+  const allRows = [];
+  const activeCp = [];
+  if (cws) {
+    for (let r = 5; r <= 120; r++) {
+      const nameVal = cws['B' + r] ? String(cws['B' + r].v ?? '').trim() : '';
+      const idVal = cws['A' + r] ? cws['A' + r].v : null;
+      if (!nameVal && (idVal === null || idVal === undefined || String(idVal).trim() === '')) break;
+      if (/^סה["״]?כ/.test(nameVal)) break;
+      const initAmt = num(cws['C' + r] && cws['C' + r].v);
+      const curAmt = num(cws['D' + r] && cws['D' + r].v);
+      const codeVal = cws['E' + r] ? String(cws['E' + r].v ?? '').trim() : '';
+      const statusVal = cws['F' + r] ? String(cws['F' + r].v ?? '').trim() : 'פעיל';
+      const notesVal = cws['G' + r] ? String(cws['G' + r].v ?? '').trim() : '';
+      const rowObj = {
+        row: r,
+        id: idVal !== null && idVal !== '' ? idVal : (allRows.length + 1),
+        n: nameVal,
+        init: initAmt,
+        a: curAmt,
+        c: codeVal,
+        status: statusVal || (curAmt > 0 ? 'פעיל' : 'מנוצל'),
+        notes: notesVal
+      };
+      allRows.push(rowObj);
+      if (rowObj.status === 'פעיל' && rowObj.a > 0) {
+        activeCp.push({
+          n: rowObj.n,
+          a: rowObj.a,
+          c: rowObj.c,
+          _id: rowObj.id,
+          _init: rowObj.init,
+          _status: rowObj.status,
+          _notes: rowObj.notes
+        });
+      }
+    }
+  }
+  return { sal, cp: activeCp, salCpRows: allRows };
+}
+
+function applySalCpData(d) {
+  if (!d || typeof d !== 'object') return;
+  S.salCpLoaded = true;
+  if (Array.isArray(d.salCpRows)) S.salCpRows = d.salCpRows;
+  if (Array.isArray(d.cp)) S.cp = d.cp;
+  if (d.sal && Object.keys(d.sal).length) {
+    S.sal = d.sal;
+    S.salAt = Date.now();
+    saveSalTplLocal();
+    syncSalSvWithSheet();
+  }
+}
+
+function buildSalCpWorkbookBytes() {
+  if (typeof XLSX === 'undefined') return null;
+  const wb = XLSX.utils.book_new();
+
+  // 1. Sheet: קופונים
+  const cpRows = Array.isArray(S.salCpRows) && S.salCpRows.length ? S.salCpRows : [];
+  const lastDataRow = Math.max(5, 4 + cpRows.length);
+  const cws = {};
+  cws['A1'] = { t: 's', v: 'ניהול קופונים, שוברים וגיפטקארדים' };
+  cws['A2'] = { t: 's', v: 'סך יתרה פעילה:' };
+  cws['B2'] = { t: 'n', f: `SUMIFS(D5:D${Math.max(100, lastDataRow)},F5:F${Math.max(100, lastDataRow)},"פעיל")`, z: '#,##0.00" ₪"' };
+  cws['D2'] = { t: 's', v: 'קופונים פעילים:' };
+  cws['E2'] = { t: 'n', f: `COUNTIF(F5:F${Math.max(100, lastDataRow)},"פעיל")`, z: '#,##0' };
+
+  const headers = ['מזהה', 'רשת / שם קופון', 'יתרה התחלתית', 'יתרה נוכחית', 'קוד הטבה / קישור', 'סטטוס', 'הערות'];
+  headers.forEach((h, idx) => {
+    cws[XLSX.utils.encode_cell({ r: 3, c: idx })] = { t: 's', v: h };
+  });
+
+  cpRows.forEach((item, idx) => {
+    const r = 5 + idx;
+    const idNum = Number(item.id) || (idx + 1);
+    const initVal = Number(item.init ?? item.a) || 0;
+    const curVal = Math.max(0, Number(item.a) || 0);
+    const statusStr = curVal <= 0 ? 'מנוצל' : (item.status || 'פעיל');
+    cws['A' + r] = { t: 'n', v: idNum, z: '#,##0' };
+    cws['B' + r] = { t: 's', v: String(item.n || '') };
+    cws['C' + r] = { t: 'n', v: initVal, z: '#,##0.00" ₪"' };
+    cws['D' + r] = { t: 'n', v: curVal, z: '#,##0.00" ₪"' };
+    cws['E' + r] = { t: 's', v: String(item.c || '') };
+    cws['F' + r] = { t: 's', v: statusStr };
+    cws['G' + r] = { t: 's', v: String(item.notes || '') };
+  });
+
+  const totR = lastDataRow + 1;
+  cws['B' + totR] = { t: 's', v: 'סה"כ' };
+  cws['C' + totR] = { t: 'n', f: `SUM(C5:C${lastDataRow})`, z: '#,##0.00" ₪"' };
+  cws['D' + totR] = { t: 'n', f: `SUM(D5:D${lastDataRow})`, z: '#,##0.00" ₪"' };
+  cws['!ref'] = `A1:G${totR}`;
+  XLSX.utils.book_append_sheet(wb, cws, 'קופונים');
+
+  // 2. Sheet: מחשבון שכר
+  const M = salMap();
+  const C = S.sal || {};
+  const sws = {};
+  const setCell = (addr, val, formula, z) => {
+    if (formula) {
+      sws[addr] = { t: 'n', f: formula, ...(z ? { z } : {}) };
+    } else if (val instanceof Date) {
+      sws[addr] = { t: 'd', v: val, z: z || 'dd/mm/yyyy' };
+    } else if (typeof val === 'number') {
+      sws[addr] = { t: 'n', v: val, ...(z ? { z } : {}) };
+    } else {
+      sws[addr] = { t: 's', v: String(val ?? '') };
+    }
+  };
+
+  const wageVal = (sv && +sv.w > 0) ? +sv.w : num((C.B4 && C.B4.v) ?? 70.61);
+  const jobPct = num((C.C4 && C.C4.v) ?? 0.88);
+  const unionFee = num((C.D4 && C.D4.v) ?? 58);
+  const taxCredit = num((C.E4 && C.E4.v) ?? 665.5);
+
+  setCell('A1', 'מחשבון שכר חודשי ומשמרות (88% משרה)');
+  setCell('A3', 'מעודכן לתאריך');
+  setCell('B3', 'שכר לשעה (₪)');
+  setCell('C3', 'אחוז משרה');
+  setCell('D3', 'ועד עובדים (₪)');
+  setCell('E3', 'נקודות / זיכוי מס (₪)');
+
+  setCell('A4', new Date(), null, 'dd/mm/yyyy');
+  setCell('B4', wageVal, null, '#,##0.00" ₪"');
+  setCell('C4', jobPct, null, '0%');
+  setCell('D4', unionFee, null, '#,##0.00" ₪"');
+  setCell('E4', taxCredit, null, '#,##0.00" ₪"');
+
+  setCell('A6', '1. פירוט משמרות');
+  setCell('A7', 'סוג משמרת');
+  setCell('B7', 'כמות משמרות');
+  setCell('C7', 'מכפיל שעות');
+  setCell('D7', 'שווי למשמרת');
+  setCell('E7', 'סה"כ לתשלום');
+
+  const shiftDefs = [
+    [8, 'משמרת בוקר', 'IF(SUM(B8:B14)+B22>=6,8.4,8)'],
+    [9, 'משמרת ערב', '10.8'],
+    [10, 'משמרת לילה', '12'],
+    [11, 'שישי בוקר', 'IF(SUM(B8:B14)+B22>=6,8.8,8)'],
+    [12, 'שישי ערב', '13.6'],
+    [13, 'שבת בוקר / שישי לילה', '16'],
+    [14, 'שבת ערב', '15']
+  ];
+  shiftDefs.forEach(([r, lbl, multFormula], idx) => {
+    const cnt = sv && Array.isArray(sv.c) && sv.c[idx] !== undefined ? (+sv.c[idx] || 0) : num((C['B' + r] && C['B' + r].v) ?? 0);
+    setCell('A' + r, (C['A' + r] && C['A' + r].v) || lbl);
+    setCell('B' + r, cnt, null, '#,##0');
+    setCell('C' + r, null, multFormula, '#,##0.00');
+    setCell('D' + r, null, `$B$4*C${r}`, '#,##0.00" ₪"');
+    setCell('E' + r, null, `B${r}*D${r}`, '#,##0.00" ₪"');
+  });
+
+  setCell('A15', 'סה"כ משמרות');
+  setCell('B15', null, 'SUM(B8:B14)', '#,##0');
+  setCell('E15', null, 'SUM(E8:E14)', '#,##0.00" ₪"');
+
+  setCell('A17', '2. כוננויות');
+  setCell('A18', 'סוג כוננות');
+  setCell('B18', 'כמות');
+  setCell('C18', 'מכפיל שעות');
+  setCell('D18', 'שווי ליחידה');
+  setCell('E18', 'סה"כ לתשלום');
+
+  const konDefs = [
+    [19, 'כוננות חול', '8*(2/3)'],
+    [20, 'כוננות שבת', '8*(6/7)'],
+    [21, 'שבת לילה', '14']
+  ];
+  konDefs.forEach(([r, lbl, multFormula], j) => {
+    const shIdx = (M ? M.mainCount : 7) + j;
+    const cnt = sv && Array.isArray(sv.c) && sv.c[shIdx] !== undefined ? (+sv.c[shIdx] || 0) : num((C['B' + r] && C['B' + r].v) ?? 0);
+    setCell('A' + r, (C['A' + r] && C['A' + r].v) || lbl);
+    setCell('B' + r, cnt, null, '#,##0');
+    setCell('C' + r, null, multFormula, '#,##0.00');
+    setCell('D' + r, null, `$B$4*C${r}`, '#,##0.00" ₪"');
+    setCell('E' + r, null, `B${r}*D${r}`, '#,##0.00" ₪"');
+  });
+
+  setCell('A22', 'סה"כ כוננויות');
+  setCell('B22', null, 'SUM(B19:B21)', '#,##0');
+  setCell('E22', null, 'SUM(E19:E21)', '#,##0.00" ₪"');
+
+  setCell('A24', '3. תוספות קבועות והחזרים');
+  setCell('A25', 'רכיב תוספת');
+  setCell('B25', 'סכום (₪)');
+  setCell('C25', 'הערת חישוב');
+
+  const addDefs = [
+    [26, 'הסכמי שכר', 364.81, 'נכלל בחישוב פנסיה'],
+    [27, 'דמי הבראה', 337.65, 'נכלל בחישוב קופת גמל (5%)'],
+    [28, 'דמי ביגוד', 148.25, 'נכלל בחישוב קופת גמל (5%)'],
+    [29, 'נסיעות וטלפון', 248.4, 'נכלל בחישוב קופת גמל (5%)']
+  ];
+  addDefs.forEach(([r, lbl, defVal, note]) => {
+    setCell('A' + r, (C['A' + r] && C['A' + r].v) || lbl);
+    setCell('B' + r, num((C['B' + r] && C['B' + r].v) ?? defVal), null, '#,##0.00" ₪"');
+    setCell('C' + r, (C['C' + r] && C['C' + r].v) || note);
+  });
+
+  setCell('A30', 'סה"כ תוספות');
+  setCell('B30', null, 'SUM(B26:B29)', '#,##0.00" ₪"');
+
+  setCell('A32', '4. סיכום ברוטו, ניכויים ושכר נטו');
+  setCell('A33', 'רכיב');
+  setCell('B33', 'סכום (₪)');
+  setCell('C33', 'נוסחה / הסבר');
+
+  setCell('A34', 'שכר ברוטו');
+  setCell('B34', null, 'E15+E22+B30', '#,##0.00" ₪"');
+  setCell('C34', 'סה"כ משמרות + כוננויות + תוספות');
+
+  setCell('A35', 'פנסיה (7%)');
+  setCell('B35', null, '-(B34-B30+B26)*0.07', '#,##0.00" ₪"');
+  setCell('C35', '7% משכר יסוד + הסכמי שכר');
+
+  setCell('A36', 'קרן השתלמות (2.5%)');
+  setCell('B36', null, '-((B15+B22)*8*$B$4)*0.025', '#,##0.00" ₪"');
+  setCell('C36', '2.5% לפי 8 שעות תקן למשמרת/כוננות');
+
+  setCell('A37', 'קופת גמל (5%)');
+  setCell('B37', null, '-(B27+B28+B29)*0.05', '#,##0.00" ₪"');
+  setCell('C37', '5% מהבראה, ביגוד ונסיעות');
+
+  setCell('A38', 'מס הכנסה + ביטוח לאומי ובריאות');
+  setCell('B38', null, '-MAX(0,IF(B34<=7010,B34*0.1,IF(B34<=10060,701+(B34-7010)*0.14,IF(B34<=16150,1128+(B34-10060)*0.2,2346+(B34-16150)*0.31)))-$E$4-0.0245*(B34-236))-IF(B34<=7703,B34*0.0427,328.92+(B34-7703)*0.12)', '#,##0.00" ₪"');
+  setCell('C38', 'חישוב מדרגות מס + זיכוי + בל"ל/בריאות');
+
+  setCell('A39', 'ועד עובדים');
+  setCell('B39', null, '-$D$4', '#,##0.00" ₪"');
+  setCell('C39', 'ניכוי קבוע');
+
+  setCell('A40', 'שכר נטו לתשלום');
+  setCell('B40', null, 'SUM(B34:B39)', '#,##0.00" ₪"');
+  setCell('C40', 'נטו משוער לאחר כל הניכויים');
+
+  sws['!ref'] = 'A1:E40';
+  XLSX.utils.book_append_sheet(wb, sws, 'מחשבון שכר');
+
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  return out instanceof Uint8Array ? out : new Uint8Array(out);
+}
+
+function scheduleSalCpSync(delay = 1200) {
+  salCpPendingPush = true;
+  ls(SALCP_DIRTY_KEY, '1');
+  clearTimeout(salCpPushTimer);
+  salCpPushTimer = setTimeout(() => { syncSalCpToDrive(); }, delay);
+}
+
+async function syncSalCpToDrive() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    salCpPendingPush = true;
+    ls(SALCP_DIRTY_KEY, '1');
+    return false;
+  }
+  if (!token && !ls('rt')) return false;
+  if (salCpSyncBusy) return false;
+  salCpSyncBusy = true;
+  try {
+    if (!token && ls('rt')) await refresh();
+    let fileId = salCpDriveMeta && salCpDriveMeta.fileId;
+    if (!fileId) {
+      const finFolderId = await resolveFinanceFolderId(true);
+      const found = await findSalCpDriveFile(finFolderId);
+      if (found) fileId = found.id;
+      if (!fileId) {
+        const bytes = buildSalCpWorkbookBytes();
+        if (!bytes) return false;
+        const boundary = '-------myMoneySalCpBoundary' + Date.now();
+        const meta = { name: APP_CONFIG.salCpFileName, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+        if (finFolderId) meta.parents = [finFolderId];
+        const bodyBlob = new Blob([
+          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+          JSON.stringify(meta),
+          `\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
+          bytes,
+          `\r\n--${boundary}--`
+        ], { type: `multipart/related; boundary=${boundary}` });
+        const cRes = await driveFetchWithRetry('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,md5Checksum,modifiedTime', {
+          method: 'POST',
+          headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+          body: bodyBlob
+        });
+        if (!cRes.ok) return false;
+        const created = await cRes.json();
+        fileId = created.id;
+        salCpDriveMeta = { fileId, folderId: finFolderId || '' };
+        ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
+        if (created.md5Checksum || created.modifiedTime) {
+          ls('fm_salcp', 'p6|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
+        }
+        salCpPendingPush = false;
+        ls(SALCP_DIRTY_KEY, null);
+        return true;
+      }
+    }
+
+    const bytes = buildSalCpWorkbookBytes();
+    if (!bytes) return false;
+    const uRes = await driveFetchWithRetry(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media&supportsAllDrives=true&fields=id,md5Checksum,modifiedTime`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      body: bytes
+    });
+    if (uRes.status === 404) { salCpDriveMeta = null; ls(SALCP_META_KEY, null); return false; }
+    if (!uRes.ok) return false;
+    const updMeta = await uRes.json().catch(() => ({}));
+    salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId };
+    ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
+    if (updMeta && (updMeta.md5Checksum || updMeta.modifiedTime)) {
+      ls('fm_salcp', 'p6|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
+    }
+    salCpPendingPush = false;
+    ls(SALCP_DIRTY_KEY, null);
+    return true;
+  } catch (e) {
+    return false;
+  } finally {
+    salCpSyncBusy = false;
+  }
+}
+
+function rebuildActiveCouponsFromRows() {
+  if (!Array.isArray(S.salCpRows)) return;
+  S.cp = S.salCpRows
+    .filter(r => (r.status || 'פעיל') === 'פעיל' && (+r.a || 0) > 0)
+    .map(r => ({ n: r.n, a: +r.a || 0, c: r.c || '', _id: r.id, _init: r.init, _status: r.status, _notes: r.notes }));
+}
+
+function syncCouponEditToRows(cpIdx, newName, newAmt, newCode, markRedeemed = false) {
+  const item = S.cp[cpIdx];
+  if (!item) return;
+  if (!Array.isArray(S.salCpRows) || !S.salCpRows.length) {
+    S.salCpRows = S.cp.map((x, i) => ({
+      row: 5 + i,
+      id: x._id || (i + 1),
+      n: x.n,
+      init: x._init ?? x.a,
+      a: x.a,
+      c: x.c || '',
+      status: x.a > 0 ? 'פעיל' : 'מנוצל',
+      notes: x._notes || ''
+    }));
+  }
+  const target = S.salCpRows.find(r => (item._id !== undefined && String(r.id) === String(item._id)) || (r.n === item.n && Math.abs((+r.a || 0) - (+item.a || 0)) < 0.001 && String(r.c || '') === String(item.c || '')));
+  if (target) {
+    target.n = newName;
+    target.a = markRedeemed ? 0 : Math.max(0, Number(newAmt) || 0);
+    target.c = newCode;
+    target.status = target.a <= 0 ? 'מנוצל' : 'פעיל';
+  }
+  rebuildActiveCouponsFromRows();
+  S.salCpLoaded = true;
+}
+
+function addNewCouponRow(name, amt, code, notes = '') {
+  if (!Array.isArray(S.salCpRows)) S.salCpRows = [];
+  const maxId = S.salCpRows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+  const cleanAmt = Math.max(0, Number(amt) || 0);
+  const newRow = {
+    row: 5 + S.salCpRows.length,
+    id: maxId + 1,
+    n: String(name || '').trim(),
+    init: cleanAmt,
+    a: cleanAmt,
+    c: String(code || '').trim(),
+    status: cleanAmt > 0 ? 'פעיל' : 'מנוצל',
+    notes: String(notes || '').trim()
+  };
+  S.salCpRows.push(newRow);
+  rebuildActiveCouponsFromRows();
+  S.salCpLoaded = true;
+}
+
 function cp() {
   if (!S.cp.length) return `<div class="card pw-empty-card"><p class="mut">${S.exp.length ? 'לא נמצאו קופונים בקובץ ההוצאות.' : ''}הקופונים זמינים אחרי סנכרון עם הדרייב.</p></div>`;
   const activeIdx = (S.cpIdx !== null && S.cpIdx !== undefined && S.cp[S.cpIdx]) ? S.cpIdx : null;
@@ -3372,6 +4319,33 @@ function cp() {
     </div>
   </div>` : '';
 
+  const addModal = S.cpAddOpen ? `<div class="ms-back" data-cp-add-close>
+    <div class="ms-sheet" style="max-width:440px">
+      <div class="ms-grab"></div>
+      <div class="row" style="padding:0 0 8px">
+        <h2 style="margin:0">🎟️ הוספת קופון / שובר</h2>
+        <button type="button" class="chip2" data-cp-add-close style="padding:4px 10px;font-size:12px">✕</button>
+      </div>
+      <div style="padding-top:6px">
+        <label class="wf-lbl">שם הרשת / הקופון</label>
+        <input id="cp-add-name" class="wf-inp" type="text" placeholder="למשל: רמי לוי / BuyMe / Swish">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+          <div>
+            <label class="wf-lbl">יתרה / סכום (₪)</label>
+            <input id="cp-add-amt" class="wf-inp" type="number" inputmode="decimal" min="0" step="0.01" placeholder="100">
+          </div>
+          <div>
+            <label class="wf-lbl">קוד / קישור למימוש</label>
+            <input id="cp-add-code" class="wf-inp" type="text" placeholder="קוד או https://...">
+          </div>
+        </div>
+        <div class="row" style="margin-top:14px;padding:0;gap:8px">
+          <button type="button" class="pr" data-cp-add-save style="flex:1;background:var(--g);color:#fff;padding:11px">הוסף ושמור לדרייב ✓</button>
+        </div>
+      </div>
+    </div>
+  </div>` : '';
+
   return `<div class="card hg pw-cp-hero">
     <div class="row" style="padding:0;gap:8px;align-items:flex-start">
       <div>
@@ -3379,12 +4353,13 @@ function cp() {
         <div class="big">${fmt(T(S.cp, 'a'))}</div>
         <span class="chip">${S.cp.length} קופונים פעילים</span>
       </div>
-      <div style="display:flex;gap:6px;align-items:center">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <button type="button" class="chip2" data-cp-add-open style="padding:6px 11px;font-size:12px">+ קופון</button>
         ${ordEd ? `<button type="button" class="chip2" data-cp-ord-reset style="padding:6px 10px;font-size:12px">איפוס</button>` : ''}
         <button type="button" class="chip2 ${ordEd ? 'on' : ''}" data-cp-ord-tog style="padding:6px 11px;font-size:12px">${ordEd ? 'סיום ✓' : 'סדר כרטיסים ✎'}</button>
       </div>
     </div>
-  </div>
+  </div>${addModal}
   <div class="cp-grid ${ordEd ? 'ord-mode' : ''}">${ordered.map(({ c, origIdx }, idx) => {
     const codeStr = String(c.c || '').trim(), codeUrl = cpUrlOf(codeStr);
     const codeBadge = codeStr ? (codeUrl ? '🔗 קישור למימוש' : `🔑 ${esc(codeStr)}`) : 'ללא קוד';
@@ -3991,6 +4966,7 @@ document.addEventListener('click', async e => {
       ensureSalSv(M, bi);
       sv.c[+k] = Math.max(0, (+sv.c[+k] || 0) + +d);
       commitSalSv(bi);
+      scheduleSalCpSync();
       draw(true);
     }
     return;
@@ -4003,6 +4979,7 @@ document.addEventListener('click', async e => {
       sv = { c: [...bi.baseC], w: bi.w0, baseSig: bi.sig, dirty: false, updatedAt: Date.now() };
       saveSalSvLocal(true);
       scheduleSalBackup();
+      scheduleSalCpSync();
     } else {
       sv = null; ls(SAL_SV_KEY, null);
     }
@@ -4020,7 +4997,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.od) openDoc(decodeURIComponent(b.dataset.od), decodeURIComponent(b.dataset.op || ''));
   if (b.dataset.r) { vib(6); S.pv.dr = { r: decodeURIComponent(b.dataset.r), k: b.dataset.k, p: b.dataset.p === '' ? null : +b.dataset.p }; draw(); toDr() }
   if ('fl' in b.dataset) loadFiles();
-  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'sl') syncSalDrive('pull') }
+  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
   if ('dcf' in b.dataset) { vib(6); S.dcf = decodeURIComponent(b.dataset.dcf); draw() }
   if (b.dataset.l) open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener');
 
@@ -4063,12 +5040,35 @@ document.addEventListener('click', async e => {
   if ('cpClose' in b.dataset) {
     vib(6); S.cpIdx = null; S.cpEdit = false; draw(true); return;
   }
+  if ('cpAddOpen' in b.dataset) {
+    vib(8); S.cpAddOpen = true; S.cpIdx = null; draw(true);
+    setTimeout(() => { const el = document.getElementById('cp-add-name'); el && el.focus(); }, 60);
+    return;
+  }
+  if ('cpAddClose' in b.dataset) {
+    vib(6); S.cpAddOpen = false; draw(true); return;
+  }
+  if ('cpAddSave' in b.dataset) {
+    vib(10);
+    const name = (document.getElementById('cp-add-name')?.value || '').trim();
+    const amt = Math.max(0, Number(document.getElementById('cp-add-amt')?.value) || 0);
+    const code = (document.getElementById('cp-add-code')?.value || '').trim();
+    if (!name) { showToast('נא להזין שם קופון / רשת'); return; }
+    addNewCouponRow(name, amt, code);
+    saveSnap();
+    scheduleSalCpSync();
+    S.cpAddOpen = false;
+    showToast('הקופון נוסף ומסונכרן לדרייב ✓');
+    draw(true);
+    return;
+  }
   if (b.dataset.cpRedeemAll !== undefined) {
     vib(10);
     const idx = +b.dataset.cpRedeemAll;
     if (S.cp[idx]) {
-      S.cp.splice(idx, 1);
-      saveSnap(); S.cpIdx = null; showToast('הקופון סומן כנוצל במלואו 🎉'); draw(true);
+      const curItem = S.cp[idx];
+      syncCouponEditToRows(idx, curItem.n, 0, curItem.c || '', true);
+      saveSnap(); scheduleSalCpSync(); S.cpIdx = null; showToast('הקופון סומן כנוצל במלואו 🎉'); draw(true);
     }
     return;
   }
@@ -4079,16 +5079,22 @@ document.addEventListener('click', async e => {
       const name = (document.getElementById('cp-f-name')?.value || '').trim() || S.cp[idx].n;
       const amt = Math.max(0, Number(document.getElementById('cp-f-amt')?.value) || 0);
       const code = (document.getElementById('cp-f-code')?.value || '').trim();
-      if (amt <= 0) S.cp.splice(idx, 1);
-      else S.cp[idx] = { ...S.cp[idx], n: name, a: amt, c: code };
-      saveSnap(); S.cpIdx = null; showToast('הקופון עודכן ✓'); draw(true);
+      syncCouponEditToRows(idx, name, amt, code, amt <= 0);
+      saveSnap(); scheduleSalCpSync(); S.cpIdx = null; showToast('הקופון עודכן ומסונכרן ✓'); draw(true);
     }
     return;
   }
   if (b.dataset.cpDel !== undefined) {
     const idx = +b.dataset.cpDel;
     if (S.cp[idx] && confirm(`למחוק את הקופון "${S.cp[idx].n}"?`)) {
-      vib(10); S.cp.splice(idx, 1); saveSnap(); S.cpIdx = null; showToast('הקופון נמחק'); draw(true);
+      vib(10);
+      const item = S.cp[idx];
+      if (Array.isArray(S.salCpRows)) {
+        const rIdx = S.salCpRows.findIndex(r => (item._id !== undefined && String(r.id) === String(item._id)) || (r.n === item.n && Math.abs((+r.a || 0) - (+item.a || 0)) < 0.001));
+        if (rIdx >= 0) S.salCpRows.splice(rIdx, 1);
+      }
+      S.cp.splice(idx, 1);
+      saveSnap(); scheduleSalCpSync(); S.cpIdx = null; showToast('הקופון נמחק'); draw(true);
     }
     return;
   }
@@ -4135,7 +5141,7 @@ document.addEventListener('keydown', e => {
 });
 
 window._onShopLoaded = () => {
-  if (!$('nav').hidden && (S.tab === 'home' || (S.tab === 'more' && !S.sub))) draw(true);
+  if (!$('nav').hidden && (S.tab === 'home' || (S.tab === 'more' && !S.sub))) drawKeepScroll();
 };
 
 (function boot() {
@@ -4178,6 +5184,7 @@ window._onShopLoaded = () => {
   window.addEventListener('online', () => {
     if (!$('nav').hidden) draw(true);
     if (salPendingPush || ls(SAL_DIRTY_PUSH_KEY) === '1') scheduleSalBackup(300);
+    if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') scheduleSalCpSync(300);
     if (token || ls('rt')) {
       if (!S.syncAt || Date.now() - S.syncAt > 5 * 60 * 1e3) {
         (token ? Promise.resolve(true) : refresh()).then(ok => ok && load());
@@ -4189,7 +5196,7 @@ window._onShopLoaded = () => {
     if (document.visibilityState == 'visible' && navigator.onLine !== false) {
       if (ls('rt')) { let t; try { t = JSON.parse(ls('tok')) } catch (e) { } if (!t || t.e < Date.now()) refresh().then(ok => ok && load()) }
       if (S.tab === 'shop' && window._shopSync) window._shopSync('pull', true);
-      if (S.tab === 'more' && S.sub === 'sl') syncSalDrive('pull');
+      if (S.tab === 'more' && S.sub === 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (!S.salCpLoaded) syncSalDrive('pull'); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); S.salCpErr = ''; draw(true); } }).catch(() => {}); }
     }
   });
 })();

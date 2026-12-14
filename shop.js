@@ -1,6 +1,6 @@
 /* === מודול רשימת קניות חכמה === */
 (() => {
-  const WORKER_BASE = APP_CONFIG.workerUrl;
+  const WORKER_BASE = (typeof APP_CONFIG !== "undefined" && APP_CONFIG.workerUrl) || "https://plain-dust-203fmoney-auth.orbach222.workers.dev";
   const STORAGE_KEY = "my_money_shopping_v1";
   const MEMORY_KEY = "my_money_price_memory_v1";
   const DELETED_KEY = "my_money_shop_deleted_v1";
@@ -10,12 +10,10 @@
   const DELETED_GOALS_KEY = "my_money_goals_deleted_v1";
 
   const DEFAULT_GOALS = [
-    // דברים שרוצה לעשות (4)
     { id: "g_def_1", type: "do", title: "ללמוד אנגלית", priority: 10, cost: 0, saved: 0, done: false, notes: "", updatedAt: 1700000000001 },
     { id: "g_def_2", type: "do", title: "סדנה זוגית", priority: 7, cost: 2500, saved: 0, done: false, notes: "", updatedAt: 1700000000002 },
     { id: "g_def_3", type: "do", title: "לטוס ליפן", priority: 1, cost: 15000, saved: 0, done: false, notes: "", updatedAt: 1700000000003 },
     { id: "g_def_4", type: "do", title: "לטוס לאיטליה", priority: 1, cost: 12000, saved: 0, done: false, notes: "", updatedAt: 1700000000004 },
-    // דברים שרוצה לקנות (13)
     { id: "g_def_5", type: "buy", title: "עפעפי שחר", priority: 8, cost: 25, saved: 0, done: false, notes: "", updatedAt: 1700000000005 },
     { id: "g_def_6", type: "buy", title: "וויסקי", priority: 6, cost: 700, saved: 0, done: false, notes: "", updatedAt: 1700000000006 },
     { id: "g_def_7", type: "buy", title: "סכום חלבי", priority: 5, cost: 100, saved: 0, done: false, notes: "", updatedAt: 1700000000007 },
@@ -32,7 +30,7 @@
   ];
   const DEFAULT_GOAL_IDS = new Set(DEFAULT_GOALS.map((g) => g.id));
   const FILE_META_KEY = "my_money_shop_drive_meta_v1";
-  const DRIVE_FILE_NAME = APP_CONFIG.shoppingFileName;
+  const DRIVE_FILE_NAME = (typeof APP_CONFIG !== "undefined" && APP_CONFIG.shoppingFileName) || "my_money_shopping.json";
 
   const DEPT_RULES = [
     { dept: "🧊 קפואים", keys: ["קפוא", "קפואה", "קפואים", "שניצל תירס", "צ'יפס", "פיצה", "גלידה", "שלגון", "אפונה", "מלאווח", "ג'חנון", "בצק עלים"] },
@@ -56,6 +54,10 @@
     "🧴 ניקיון ופארם",
     "📦 כללי"
   ];
+
+  const escLocal = (s) => typeof esc === "function"
+    ? esc(s)
+    : String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
   function classifyDepartment(productName, ramiDept = "") {
     const combined = `${ramiDept} ${productName}`.toLowerCase();
@@ -107,10 +109,10 @@
   const fmtMoney = (n) => (typeof S !== "undefined" && S.hide) ? "₪•••" : "₪" + Number(n || 0).toFixed(2);
 
   function renderThumb(imageUrl, name, dept, cls = "shop-thumb") {
-    const fb = esc(deptEmoji(dept, name));
+    const fb = escLocal(deptEmoji(dept, name));
     const src = String(imageUrl || "").trim();
     if (/^https?:\/\//i.test(src)) {
-      return `<div class="${cls}"><img src="${esc(src)}" alt="${esc(name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="shop-thumb-fb" style="display:none">${fb}</span></div>`;
+      return `<div class="${cls}"><img src="${escLocal(src)}" alt="${escLocal(name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="shop-thumb-fb" style="display:none">${fb}</span></div>`;
     }
     return `<div class="${cls}"><span class="shop-thumb-fb">${fb}</span></div>`;
   }
@@ -203,7 +205,8 @@
     }
 
     if (finalPrice > 0 || finalImage) rememberProduct(cleanName, finalPrice, finalDept, finalImage);
-    byId("shop-search-input").value = "";
+    const inp = byId("shop-search-input");
+    if (inp) inp.value = "";
     closeDropdown();
     saveState(true);
   }
@@ -214,7 +217,7 @@
     dd.innerHTML = `<div class="shop-dd-item" onclick="window._shopAddManual()">
       <div class="shop-dd-left">
         ${renderThumb("", term, "", "shop-dd-thumb")}
-        <div style="min-width:0;"><strong>הוסף "${esc(term)}" ידנית</strong><div class="shop-dd-meta">ללא התאמה באונליין • ישויך אוטומטית למחלקה</div></div>
+        <div style="min-width:0;"><strong>הוסף "${escLocal(term)}" ידנית</strong><div class="shop-dd-meta">ללא התאמה באונליין • ישויך אוטומטית למחלקה</div></div>
       </div>
       <span class="shop-dd-price">+ הוסף</span>
     </div>`;
@@ -256,7 +259,8 @@
       const data = await res.json();
 
       if (reqId !== searchSeq) return;
-      if (byId("shop-search-input").value.trim() !== term) return;
+      const inp = byId("shop-search-input");
+      if (!inp || inp.value.trim() !== term) return;
 
       if (data.ok && Array.isArray(data.items) && data.items.length > 0) {
         const liveMatches = data.items.map((it) => ({
@@ -283,6 +287,7 @@
 
   function renderDropdown(list, isLoadingMore) {
     const dd = byId("shop-dropdown");
+    if (!dd) return;
     if (!list.length && !isLoadingMore) {
       closeDropdown();
       return;
@@ -292,8 +297,8 @@
         <div class="shop-dd-left">
           ${renderThumb(it.image, it.name, it.dept, "shop-dd-thumb")}
           <div style="min-width:0;">
-            <div style="font-weight:600; font-size:13.5px;">${esc(it.name)}</div>
-            <div class="shop-dd-meta">${esc(it.dept)} • ${esc(it.source)}</div>
+            <div style="font-weight:600; font-size:13.5px;">${escLocal(it.name)}</div>
+            <div class="shop-dd-meta">${escLocal(it.dept)} • ${escLocal(it.source)}</div>
           </div>
         </div>
         <div class="shop-dd-price">
@@ -321,10 +326,14 @@
       searchAbort.abort();
       searchAbort = null;
     }
-    byId("shop-dropdown").classList.remove("open");
+    const dd = byId("shop-dropdown");
+    if (dd) dd.classList.remove("open");
   }
 
-  window._shopAddManual = () => addItem({ name: byId("shop-search-input").value });
+  window._shopAddManual = () => {
+    const inp = byId("shop-search-input");
+    if (inp) addItem({ name: inp.value });
+  };
 
   function hasStateChanged(prev, next) {
     if (prev.items.length !== next.items.length) return true;
@@ -592,7 +601,7 @@
   }
 
   async function ensureDriveToken() {
-    let tok = window._getAuthToken ? window._getAuthToken() : "";
+    let tok = window._getAuthToken ? window._getAuthToken() : (typeof token !== "undefined" ? token : "");
     if (!tok && window._refreshAuthToken) {
       const ok = await window._refreshAuthToken();
       if (ok && window._getAuthToken) tok = window._getAuthToken();
@@ -635,7 +644,8 @@
 
     let parentId = "";
     try {
-      const rootSafe = APP_CONFIG.receiptsRootFolder.replace(/'/g, "\\'");
+      const rootFolder = (typeof APP_CONFIG !== "undefined" && APP_CONFIG.receiptsRootFolder) || "Sedrix";
+      const rootSafe = rootFolder.replace(/'/g, "\\'");
       const rq = `name='${rootSafe}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
       const rRes = await driveApiFetch(
         "https://www.googleapis.com/drive/v3/files?fields=files(id)&supportsAllDrives=true&includeItemsFromAllDrives=true&q=" +
@@ -706,7 +716,6 @@
     try {
       return JSON.parse(txt);
     } catch {
-      // do not treat a corrupt/partial remote file as empty: that would overwrite it with local data
       throw new Error("drive_parse");
     }
   }
@@ -781,12 +790,12 @@
       setSyncPill("ok", "מסונכרן בדרייב");
       if (changed) {
         render();
-        if (typeof S !== "undefined" && S.tab === "more" && S.sub === "wr" && !S.wForm && typeof draw === "function") {
-          draw(true);
+        if (typeof window.draw === "function" && typeof S !== "undefined" && S.tab === "more" && (S.sub === "wr" || S.sub === "gl")) {
+          window.draw(true);
         }
-        if (typeof S !== "undefined" && S.tab === "more" && S.sub === "gl" && !S.glForm && typeof draw === "function") {
-          draw(true);
-        }
+      }
+      if (window.IMG && typeof window.IMG.hydrate === "function") {
+        window.IMG.hydrate();
       }
     } catch (err) {
       if (err && (err.message === "need_scope" || err.code === 401 || err.code === 403)) {
@@ -937,24 +946,24 @@
     const lineTot = (Number(it.price) || 0) * (Number(it.qty) || 1);
     const isEditing = editingPriceItemId === it.id;
     return `<div class="shop-item ${it.done ? "done" : ""}">
-      <button type="button" class="shop-check" data-stog="${esc(it.id)}" aria-label="סמן נקנה">${it.done ? "✓" : ""}</button>
+      <button type="button" class="shop-check" data-stog="${escLocal(it.id)}" aria-label="סמן נקנה">${it.done ? "✓" : ""}</button>
       ${renderThumb(it.image, it.name, it.dept, "shop-thumb")}
       <div class="shop-mid">
-        <div class="shop-name">${esc(it.name)}</div>
+        <div class="shop-name">${escLocal(it.name)}</div>
         <div class="shop-controls">
           ${isEditing
-            ? `<input type="number" inputmode="decimal" step="0.01" min="0" data-price-inp="${esc(it.id)}" value="${Number(it.price) || ""}" placeholder="מחיר ליח׳" style="width:86px;padding:3px 6px;border:1px solid var(--acc);border-radius:8px;font-size:12px">`
-            : `<button type="button" class="shop-unit-btn" data-sprice="${esc(it.id)}">${Number(it.price) > 0 ? `${fmtMoney(it.price)} ליח׳` : "+ מחיר"}</button>`}
+            ? `<input type="number" inputmode="decimal" step="0.01" min="0" data-price-inp="${escLocal(it.id)}" value="${Number(it.price) || ""}" placeholder="מחיר ליח׳" style="width:86px;padding:3px 6px;border:1px solid var(--acc);border-radius:8px;font-size:12px">`
+            : `<button type="button" class="shop-unit-btn" data-sprice="${escLocal(it.id)}">${Number(it.price) > 0 ? `${fmtMoney(it.price)} ליח׳` : "+ מחיר"}</button>`}
           <div class="shop-qty-box">
-            <button type="button" class="shop-qty-btn" data-sqty="${esc(it.id)}:-1">−</button>
+            <button type="button" class="shop-qty-btn" data-sqty="${escLocal(it.id)}:-1">−</button>
             <span class="shop-qty-val">${Number(it.qty) || 1}</span>
-            <button type="button" class="shop-qty-btn" data-sqty="${esc(it.id)}:1">+</button>
+            <button type="button" class="shop-qty-btn" data-sqty="${escLocal(it.id)}:1">+</button>
           </div>
         </div>
       </div>
       <div class="shop-end">
         <div class="shop-line-total">${lineTot > 0 ? fmtMoney(lineTot) : "—"}</div>
-        <button type="button" class="shop-del-btn" data-sdel="${esc(it.id)}" aria-label="מחק">הסר</button>
+        <button type="button" class="shop-del-btn" data-sdel="${escLocal(it.id)}" aria-label="מחק">הסר</button>
       </div>
     </div>`;
   }
@@ -981,7 +990,7 @@
       const subTot = groupItems.reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.qty) || 1), 0);
       return `<details class="card shop-dept" open>
         <summary>
-          <span>${esc(dept)} <small class="mut">(${groupItems.length})</small></span>
+          <span>${escLocal(dept)} <small class="mut">(${groupItems.length})</small></span>
           ${subTot > 0 ? `<span class="shop-dept-sub">${fmtMoney(subTot)}</span>` : ""}
         </summary>
         ${groupItems.map(renderItemRow).join("")}
@@ -1059,7 +1068,7 @@
     searchInp.addEventListener("input", (e) => {
       clearTimeout(searchTimer);
       const val = e.target.value;
-      searchTimer = setTimeout(() => handleSearchInput(val), 600);
+      searchTimer = setTimeout(() => handleSearchInput(val), 450);
     });
     searchInp.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -1209,8 +1218,10 @@
   };
   window._shopSync = (mode = "pull", silent = false) => syncWithDrive(mode, silent);
   window._shopRender = () => {
-    try{ if(typeof syncFromApp === 'function') syncFromApp(); }catch(e){}
     render();
+    if (typeof window.draw === "function" && typeof S !== "undefined" && S.tab === "home") {
+      window.draw(true);
+    }
   };
 
   importFromHashIfPresent();

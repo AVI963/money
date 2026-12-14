@@ -10,7 +10,7 @@
   var editKey = '';
   var st = null;            // active press / drag state
   var suppressClickUntil = 0;
-  var hooks = {};           // key -> { onOrder(ids), orderOk(), onReset() }
+  var hooks = (window.TG && window.TG.hooks) ? window.TG.hooks : {};
 
   function lsGet(k) { try { return localStorage.getItem(k) } catch (e) { return null } }
   function lsSet(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) { } }
@@ -25,7 +25,6 @@
   function tilesOf(g) { return Array.prototype.filter.call(g.children, function (c) { return c.hasAttribute('data-tid') }); }
   function sizeOn(g) { return g.getAttribute('data-tgsize') === 'always' || mq.matches; }
   function keyOf(g) { return g.getAttribute('data-tgrid') || g.getAttribute('data-tglist') || ''; }
-  function isRtl(el) { return getComputedStyle(el).direction === 'rtl'; }
 
   function flip(tiles, mutate, skip) {
     var before = new Map();
@@ -102,7 +101,6 @@
     apply();
   }
 
-  /* ---------- drag ---------- */
   function cancelPress() {
     if (!st) return;
     clearTimeout(st.timer);
@@ -160,7 +158,6 @@
     var di = tiles.indexOf(st.tile), ti = tiles.indexOf(t);
     if (di < 0 || ti < 0 || di === ti) return;
     var r = t.getBoundingClientRect();
-    /* require the pointer to be well inside the target to avoid flip-flopping between neighbours */
     var inX = Math.abs(x - (r.left + r.width / 2)) <= r.width * 0.36, inY = Math.abs(y - (r.top + r.height / 2)) <= r.height * 0.36;
     if (!(inX && inY) && !(di === tiles.length - 1 || ti === tiles.length - 1)) return;
     st.lastMove = now;
@@ -208,7 +205,7 @@
     if (!editing && e.target.closest('button, a, summary, [data-l]')) return;
     var touch = e.pointerType !== 'mouse';
     st = { grid: g, tile: tile, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, touch: touch, editing: editing, active: false, lastMove: 0, timer: 0 };
-    if (editing && !touch) return; /* mouse in edit mode: drag begins on first movement */
+    if (editing && !touch) return;
     st.timer = setTimeout(activate, editing ? 160 : 450);
   }, true);
 
@@ -234,14 +231,12 @@
   document.addEventListener('pointerup', release, true);
   document.addEventListener('pointercancel', function () { if (st && st.active) release(); else { if (st) clearTimeout(st.timer); st = null; } }, true);
 
-  /* once a drag is active, stop the page from scrolling under the finger */
   document.addEventListener('touchmove', function (e) { if (st && st.active) e.preventDefault(); }, { passive: false });
   document.addEventListener('contextmenu', function (e) {
     if (e.target.closest && e.target.closest('[data-tid]') && (st || editKey)) e.preventDefault();
   }, true);
   document.addEventListener('selectstart', function (e) { if (st && st.active) e.preventDefault(); }, true);
 
-  /* ---------- clicks ---------- */
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (Date.now() < suppressClickUntil && t.closest && t.closest('[data-tid]')) { e.stopPropagation(); e.preventDefault(); return; }
