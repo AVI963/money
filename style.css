@@ -1045,6 +1045,7 @@ input[data-price-inp]{
 .wd-kv{background:var(--card2);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px}
 .wd-kv span{display:block;font-size:11px;color:var(--mut);margin-bottom:2px}
 .wd-kv b{font-size:13.5px;color:var(--ink)}
+.wd-kv-wide{grid-column:1/-1}
 .wd-att-list{display:flex;flex-direction:column;gap:7px;margin-top:8px}
 .wd-att-item{
   display:flex;align-items:center;justify-content:space-between;gap:8px;

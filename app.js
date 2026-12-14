@@ -1847,6 +1847,12 @@ function warrantyDetailSheet() {
   const n = x ? Math.round((x - now) / 864e5) : null;
   const cl = n === null ? 'mut' : n < 0 ? 'neg' : n < 90 ? 'amb' : 'pos';
   const stTx = n === null ? 'ללא הגבלת תוקף' : n < 0 ? `פג לפני ${Math.abs(n)} ימים` : `נותרו ${n} ימים (עד ${dl(x)})`;
+  const elapsed = calcElapsedParts(d.purchaseDate, now);
+  const elapsedTx = elapsed
+    ? (elapsed.diffDays > 0 && (elapsed.years > 0 || elapsed.months > 0)
+      ? `${formatElapsedHe(elapsed)} (${elapsed.diffDays.toLocaleString('he-IL')} ימים)`
+      : formatElapsedHe(elapsed))
+    : '—';
   let progPct = 0;
   if (pDate && x && x > pDate) {
     progPct = Math.min(100, Math.max(0, ((now - pDate) / (x - pDate)) * 100));
@@ -1877,6 +1883,7 @@ function warrantyDetailSheet() {
         <div class="wd-kv"><span>משך אחריות</span><b>${Number(d.months) > 0 ? d.months + ' חודשים' : 'ללא תוקף'}</b></div>
         <div class="wd-kv"><span>תאריך רכישה</span><b>${pDate ? dl(pDate) : '—'}</b></div>
         <div class="wd-kv"><span>חנות / ספק</span><b>${esc(d.store || '—')}</b></div>
+        <div class="wd-kv wd-kv-wide"><span>זמן מאז הרכישה (עובד ומחזיק)</span><b>${esc(elapsedTx)}</b></div>
       </div>
       ${d.notes ? `<div class="wd-kv" style="margin-bottom:10px"><span>הערות / מספר סידורי</span><b>${esc(d.notes)}</b></div>` : ''}
       <div style="margin-top:10px">
@@ -1894,6 +1901,57 @@ function warrantyDetailSheet() {
   </div>`;
 }
 
+function calcElapsedParts(pVal, now = new Date()) {
+  const pDate = parseLocalDate(pVal);
+  if (!pDate) return null;
+  const start = new Date(pDate.getFullYear(), pDate.getMonth(), pDate.getDate(), 12, 0, 0);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+  const diffDays = Math.round((today - start) / 864e5);
+  if (diffDays <= 0) return { diffDays, years: 0, months: 0, days: 0 };
+
+  let totalMonths = (today.getFullYear() - start.getFullYear()) * 12 + (today.getMonth() - start.getMonth());
+  const anchorFor = mOff => {
+    const ty = start.getFullYear() + Math.floor((start.getMonth() + mOff) / 12);
+    const tm = (start.getMonth() + mOff) % 12;
+    const maxD = new Date(ty, tm + 1, 0).getDate();
+    return new Date(ty, tm, Math.min(start.getDate(), maxD), 12, 0, 0);
+  };
+  let anchor = anchorFor(totalMonths);
+  if (anchor > today) {
+    totalMonths = Math.max(0, totalMonths - 1);
+    anchor = anchorFor(totalMonths);
+  }
+  const days = Math.max(0, Math.round((today - anchor) / 864e5));
+  return { diffDays, years: Math.floor(totalMonths / 12), months: totalMonths % 12, days };
+}
+function formatElapsedHe(parts) {
+  if (!parts) return '';
+  if (parts.diffDays < 0) return `בעוד ${Math.abs(parts.diffDays)} ימים (תאריך עתידי)`;
+  if (parts.diffDays === 0) return 'נרכש היום (0 ימים)';
+  const segs = [];
+  if (parts.years) segs.push(parts.years === 1 ? 'שנה' : parts.years === 2 ? 'שנתיים' : `${parts.years} שנים`);
+  if (parts.months) segs.push(parts.months === 1 ? 'חודש' : parts.months === 2 ? 'חודשיים' : `${parts.months} חודשים`);
+  if (parts.days) segs.push(parts.days === 1 ? (segs.length ? 'יום' : 'יום אחד') : parts.days === 2 ? 'יומיים' : `${parts.days} ימים`);
+  if (segs.length === 1) {
+    if (parts.years === 1) return 'שנה אחת';
+    if (parts.months === 1) return 'חודש אחד';
+    return segs[0];
+  }
+  const last = segs.pop();
+  const sep = /^\d/.test(last) ? ' ו-' : ' ו';
+  return segs.join(', ') + sep + last;
+}
+function warrantyAgePreviewHtml(purchaseDate) {
+  const parts = calcElapsedParts(purchaseDate);
+  if (!parts) return '<span class="mut">בחר תאריך רכישה לחישוב זמן שימוש</span>';
+  if (parts.diffDays < 0) {
+    return `<span>עובד ומחזיק: <b class="mut">טרם נרכש</b></span><span class="chip mut">עוד ${Math.abs(parts.diffDays)} ימים</span>`;
+  }
+  if (parts.diffDays === 0) {
+    return '<span>עובד ומחזיק: <b>נרכש היום</b></span><span class="chip">0 ימים</span>';
+  }
+  return `<span>עובד ומחזיק כבר: <b>${formatElapsedHe(parts)}</b></span><span class="chip">${parts.diffDays.toLocaleString('he-IL')} ימים</span>`;
+}
 function warrantyPreviewHtml(purchaseDate, months) {
   const m = Number(months) || 0;
   if (m <= 0) return '<span class="mut">יישמר כקבלה / מסמך ללא תאריך תפוגה</span><span class="chip mut">ללא תוקף</span>';
@@ -1907,6 +1965,8 @@ function warrantyPreviewHtml(purchaseDate, months) {
 }
 function updateWarrantyPreviewDom() {
   const f = S.wForm; if (!f) return;
+  const agePv = document.getElementById('wf-age');
+  if (agePv) agePv.innerHTML = warrantyAgePreviewHtml(f.purchaseDate);
   const pv = document.getElementById('wf-preview');
   if (pv) pv.innerHTML = warrantyPreviewHtml(f.purchaseDate, f.months);
   document.querySelectorAll('[data-wm]').forEach(btn => {
@@ -1972,6 +2032,7 @@ function warrantySheet() {
 
       <label class="wf-lbl" for="wf-date">תאריך רכישה</label>
       <input id="wf-date" class="wf-inp" type="date" value="${esc(f.purchaseDate || todayISO())}" data-wf="purchaseDate">
+      <div class="wf-preview" id="wf-age">${warrantyAgePreviewHtml(f.purchaseDate)}</div>
 
       <label class="wf-lbl">משך אחריות (חודשים)</label>
       <div class="chips" style="margin:4px 0 6px">
@@ -3745,6 +3806,11 @@ document.addEventListener('change', e => {
       S.wPendingFiles.push(...fl);
       draw(true);
     }
+    return;
+  }
+  if (e.target.dataset.wf === 'purchaseDate' && S.wForm) {
+    S.wForm.purchaseDate = e.target.value;
+    updateWarrantyPreviewDom();
     return;
   }
   if (e.target.dataset.wf === 'category' && S.wForm) {
