@@ -1303,7 +1303,7 @@ function dc0() {
   </div>`;
 
   const dcModal = S.dcForm ? `<div class="ms-back" data-dc-close>
-    <div class="ms-sheet" style="max-width:440px" onclick="event.stopPropagation()">
+    <div class="ms-sheet" style="max-width:440px">
       <div class="ms-grab"></div>
       <div class="row" style="padding:0 0 8px">
         <h2 style="margin:0">עריכת פרטי מסמך</h2>
@@ -1615,7 +1615,7 @@ function wr() {
         </div>
         <div class="w-sub">${meta || 'ללא פרטים נוספים'}</div>
         ${d.atts.length ? `<span class="w-files-pill">📎 ${d.atts.length === 1 ? 'קובץ קבלה / אחריות 1' : `${d.atts.length} קבצים מצורפים`}</span>` : ''}
-        <div class="w-card-actions" onclick="event.stopPropagation()">
+        <div class="w-card-actions">
           ${primaryLink ? `<button type="button" class="pr" data-l="${encodeURIComponent(primaryLink)}" style="background:var(--g);color:#fff">פתח</button>` : ''}
           <button type="button" class="chip2" data-w-edit="${esc(d.id)}">✎ ערוך</button>
           <button type="button" class="chip2" data-w-del="${esc(d.id)}" style="color:var(--r);margin-inline-start:auto">מחק</button>
@@ -1771,7 +1771,7 @@ function gl() {
   </div>` : '';
 
   const zoomModal = S.glZoomUrl ? `<div class="ms-back gl-zoom-back" data-gl-zoom-close>
-    <div class="ms-sheet gl-zoom-sheet" onclick="event.stopPropagation()">
+    <div class="ms-sheet gl-zoom-sheet">
       <div class="row" style="padding:0 0 10px">
         <h2 style="margin:0">${esc(S.glZoomTitle || 'תמונת יעד')}</h2>
         <button type="button" class="chip2" data-gl-zoom-close style="padding:4px 10px;font-size:12px">✕</button>
@@ -1814,11 +1814,11 @@ function gl() {
       ? `<div class="gl-thumb ${ordEd ? '' : 'gl-thumb-zoom'}" ${ordEd ? '' : `data-gl-zoom="${esc(gCovId ? driveBigThumbUrl(gCovId) : gImgSrc)}" data-gl-zoom-title="${esc(g.title)}" title="לחץ להגדלת התמונה"`}><img src="${esc(gImgSrc)}" alt="${esc(g.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="gl-thumb-fb" style="display:none">${fbIcon}</span></div>`
       : `<div class="gl-thumb"><span class="gl-thumb-fb">${fbIcon}</span></div>`;
 
-    const ordCtrls = ordEd ? `<div class="ord-card-ctrls" onclick="event.stopPropagation()">
+    const ordCtrls = ordEd ? `<div class="ord-card-ctrls">
       <span class="ord-pos-badge">#${idx + 1}</span>
       <button type="button" class="med-btn" data-gl-mv="${esc(g.id)}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="הזז למעלה">▲</button>
       <button type="button" class="med-btn" data-gl-mv="${esc(g.id)}:1" ${idx === list.length - 1 ? 'disabled' : ''} aria-label="הזז למטה">▼</button>
-    </div>` : `<button type="button" class="shop-check" data-gl-tog="${esc(g.id)}" onclick="event.stopPropagation()" aria-label="סמן הושג">${g.done ? '✓' : ''}</button>`;
+    </div>` : `<button type="button" class="shop-check" data-gl-tog="${esc(g.id)}" aria-label="סמן הושג">${g.done ? '✓' : ''}</button>`;
 
     return `<div class="gl-card ${g.done ? 'done' : ''}" data-tid="${esc(g.id)}" data-gl-edit="${esc(g.id)}" role="button" tabindex="0">
       ${ordCtrls}
@@ -4750,6 +4750,7 @@ document.addEventListener('click', async e => {
     vib(6); S.glZoomUrl = ''; S.glZoomTitle = ''; draw(true); return;
   }
   if (b.dataset.glEdit) {
+    if (e.target.closest('.ord-card-ctrls')) return;
     vib(8);
     const item = (window._getGoals ? window._getGoals() : []).find(x => x.id === b.dataset.glEdit);
     if (item) { S.glErr = ''; S.glPendingCover = null; S.glSaving = false; S.glForm = { ...item, coverId: item.coverId || '', coverLink: item.coverLink || '' }; draw(true); }
@@ -5065,7 +5066,7 @@ document.addEventListener('click', async e => {
   if ('fl' in b.dataset) loadFiles();
   if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
   if ('dcf' in b.dataset) { vib(6); S.dcf = decodeURIComponent(b.dataset.dcf); draw() }
-  if (b.dataset.l) open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener');
+  if (b.dataset.l) { open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener'); return; }
 
   if (b.dataset.y) { vib(8); S.ym = +b.dataset.y; S.dnSel = null; S.mPick = false; draw() }
   if (b.dataset.dcv) { vib(6); S.dcView = b.dataset.dcv; draw(true); return; }
