@@ -4164,8 +4164,9 @@ function buildSalCpWorkbookBytes(extraMeta) {
   setCell('C40', 'נטו משוער לאחר כל הניכויים');
 
   const meta = extraMeta || (typeof Vouchers !== 'undefined' && Vouchers.getLastWorkbookMeta ? Vouchers.getLastWorkbookMeta() : null);
-  if (meta && meta.salCols) sws['!cols'] = meta.salCols;
   sws['!ref'] = 'A1:E40';
+  if (meta && meta.salCols) sws['!cols'] = meta.salCols;
+  if (typeof Vouchers !== 'undefined' && Vouchers.restoreSalExtraCells) Vouchers.restoreSalExtraCells(sws, meta);
   XLSX.utils.book_append_sheet(wb, sws, 'מחשבון שכר');
   if (typeof Vouchers !== 'undefined' && Vouchers.appendExtraSheets) Vouchers.appendExtraSheets(wb, meta);
 

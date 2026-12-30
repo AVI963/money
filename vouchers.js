@@ -283,7 +283,7 @@
       for (let r = 5; r <= 1000; r++) {
         const nameVal = cws['B' + r] ? String(cws['B' + r].v ?? '').trim() : '';
         const idVal = cws['A' + r] ? cws['A' + r].v : null;
-        if (!nameVal && (idVal === null || idVal === undefined || String(idVal).trim() === '')) break;
+        if (!nameVal && (idVal === null || idVal === undefined || String(idVal).trim() === '')) continue;
         if (/^סה["״]?כ/.test(nameVal)) break;
 
         const initAmt = numFn(cws['C' + r] && cws['C' + r].v);
@@ -330,11 +330,30 @@
       }
     }
 
+    const salExtraCells = {};
+    if (sws && sws['!ref'] && typeof XLSX !== 'undefined') {
+      const srng = XLSX.utils.decode_range(sws['!ref']);
+      const maxR = Math.min(250, srng.e ? srng.e.r : 40);
+      const maxC = Math.min(30, srng.e ? srng.e.c : 5);
+      for (let r = 0; r <= maxR; r++) {
+        for (let c = 0; c <= maxC; c++) {
+          if (c < 5 && r < 40) continue;
+          const addr = XLSX.utils.encode_cell({ r, c });
+          const cell = sws[addr];
+          if (cell && (cell.v !== undefined || cell.f !== undefined)) {
+            salExtraCells[addr] = cloneCell(cell);
+          }
+        }
+      }
+    }
     const extraMeta = {
       extraHeaders,
       extraSheets,
       cpCols: cws && cws['!cols'] ? cws['!cols'] : null,
-      salCols: sws && sws['!cols'] ? sws['!cols'] : null
+      salCols: sws && sws['!cols'] ? sws['!cols'] : null,
+      salRows: sws && sws['!rows'] ? sws['!rows'] : null,
+      salMerges: sws && sws['!merges'] ? sws['!merges'] : null,
+      salExtraCells: Object.keys(salExtraCells).length ? salExtraCells : null
     };
     lastWorkbookMeta = extraMeta;
 
@@ -473,6 +492,29 @@
     if (meta.cpCols) cws['!cols'] = meta.cpCols;
     cws['!ref'] = `A1:${indexToCol(maxColIdx)}${totR}`;
     XLSX.utils.book_append_sheet(wb, cws, 'קופונים');
+  }
+
+  function restoreSalExtraCells(sws, extraMeta) {
+    const meta = extraMeta || lastWorkbookMeta;
+    if (!sws || !meta || typeof XLSX === 'undefined') return;
+    if (meta.salRows) sws['!rows'] = meta.salRows;
+    if (meta.salMerges) sws['!merges'] = meta.salMerges;
+    if (!meta.salExtraCells) return;
+    let maxR = 39, maxC = 4;
+    if (sws['!ref']) {
+      const cur = XLSX.utils.decode_range(sws['!ref']);
+      maxR = Math.max(maxR, cur.e.r);
+      maxC = Math.max(maxC, cur.e.c);
+    }
+    Object.entries(meta.salExtraCells).forEach(([addr, cell]) => {
+      const restored = restoreCell(cell);
+      if (!restored) return;
+      sws[addr] = restored;
+      const dec = XLSX.utils.decode_cell(addr);
+      if (dec.r > maxR) maxR = dec.r;
+      if (dec.c > maxC) maxC = dec.c;
+    });
+    sws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } });
   }
 
   function appendExtraSheets(wb, extraMeta) {
@@ -643,8 +685,9 @@
       return { n: '', a: '', code: '', url: '', x: '', notes: '', missing: new Set(['n', 'a', 'code', 'x']) };
     }
 
-    // 1. First HTTPS/HTTP link
-    const urlMatch = text.match(/https?:\/\/[^\s<>"'()]+/i);
+    // 1. First HTTPS link (fallback to HTTP if no HTTPS link exists)
+    const httpsMatch = text.match(/https:\/\/[^\s<>"'()]+/i);
+    const urlMatch = httpsMatch || text.match(/http:\/\/[^\s<>"'()]+/i);
     const url = urlMatch ? urlMatch[0].replace(/[.,;:!?)\]]+$/, '') : '';
     const textNoUrls = text.replace(/https?:\/\/[^\s<>"'()]+/gi, ' ');
 
@@ -1498,7 +1541,7 @@
       const errBanner = m.err ? `<div class="vp-warn-box">${esc(m.err)}</div>` : '';
 
       bodyHtml = `<div>
-        ${errBanner}${dupBanner}${imgPreview}
+        ${errBanner}<div id="vp-dup-slot">${dupBanner}</div>${imgPreview}
         <label class="wf-lbl">שם הרשת / השובר ${missCls('n') ? '<span style="color:#d97706">· לא זוהה</span>' : ''}</label>
         <input id="vp-f-name" class="wf-inp ${missCls('n')}" type="text" placeholder="למשל: רמי לוי / BuyMe" value="${esc(m.n)}">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
@@ -1754,7 +1797,7 @@
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
           <button type="button" class="pr" data-vp-add-open="paste" style="background:var(--g);color:#fff;padding:7px 12px;font-size:12.5px">+ שובר</button>
-          <button type="button" class="chip2" data-vp-share-open style="padding:6px 10px;font-size:12px">👥 שתף</button>
+          <button type="button" class="chip2 vp-hero-btn" data-vp-share-open style="padding:6px 10px;font-size:12px">👥 שתף</button>
         </div>
       </div>
     </div>`;
@@ -1803,10 +1846,29 @@
     if (slot) slot.innerHTML = renderCardsGridHtml(getCtx());
   }
 
+  function updateConfirmDupBanner() {
+    if (!ui.addModal || ui.addModal.step !== 'confirm') return;
+    const slot = document.getElementById('vp-dup-slot');
+    if (!slot) return;
+    const { S, esc, fmt } = getCtx();
+    const rows = (S && Array.isArray(S.salCpRows)) ? S.salCpRows : [];
+    const dup = findDuplicateVoucher(ui.addModal.code, ui.addModal.url, rows);
+    ui.addModal.dupMatch = dup;
+    slot.innerHTML = dup
+      ? `<div class="vp-dup-warn">⚠️ <b>אזהרת כפילות:</b> קוד זה כבר קיים בארנק בשובר <b>"${esc(dup.n)}"</b> (${esc(dup.status || 'פעיל')}, יתרה ${fmt(dup.a || 0)}).</div>`
+      : '';
+  }
+
   function handleInput(e) {
     if (e.target && e.target.id === 'vp-search') {
       ui.q = e.target.value || '';
       refreshGridOnly();
+      return true;
+    }
+    if (e.target && (e.target.id === 'vp-f-code' || e.target.id === 'vp-f-url') && ui.addModal && ui.addModal.step === 'confirm') {
+      if (e.target.id === 'vp-f-code') ui.addModal.code = e.target.value || '';
+      if (e.target.id === 'vp-f-url') ui.addModal.url = e.target.value || '';
+      updateConfirmDupBanner();
       return true;
     }
     return false;
@@ -2177,6 +2239,7 @@
     parseCouponsSheet,
     mergeCouponRows,
     writeCouponsSheet,
+    restoreSalExtraCells,
     appendExtraSheets,
     rebuildActiveCoupons,
     getArchivedCoupons,

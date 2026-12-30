@@ -2744,3 +2744,5 @@ main.pw-screen-anim {
 .vp-img-preview{max-width:100%;max-height:220px;border-radius:var(--r-md);border:1px solid var(--line);display:block;margin:8px auto 0;object-fit:contain;cursor:zoom-in;background:var(--card2)}
 .vp-share-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:var(--card2);border:1px solid var(--line);border-radius:var(--r-md);font-size:12.5px}
 .vp-archive-card{opacity:.86}
+.card.hg .vp-hero-btn{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.28);color:#fff}
+@media(hover:hover){.card.hg .vp-hero-btn:hover{background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.45)}}
