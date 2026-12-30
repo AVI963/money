@@ -1,4 +1,4 @@
-const C = 'money-v43';
+const C = 'money-v44';
 const CORE_ASSETS = [
   './',
   'index.html',
@@ -6,6 +6,7 @@ const CORE_ASSETS = [
   'app.js',
   'layout.js',
   'imgcache.js',
+  'vouchers.js',
   'shop.js',
   'manifest.json'
 ];

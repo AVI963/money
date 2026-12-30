@@ -683,6 +683,7 @@ async function load() {
       const invTask = getFileBuffer(FILES.inv, 'inv').then(buf => buf ? parseExcel('inv', buf) : { unchanged: true });
       const insTask = getFileBuffer(FILES.ins, 'ins').then(buf => buf ? parseExcel('ins', buf) : { unchanged: true });
       const mortTask = getAnyBuffer(FILES.mort, 'mort').then(buf => buf ? parseExcel('mort', buf) : { unchanged: true });
+      const salCpFetchStartedAt = Date.now();
       const salCpTask = getSalCpBuffer('salcp').then(buf => buf ? parseSalCpBuffer(buf) : { unchanged: true });
 
       const [expRes, invRes, insRes, mortRes, salCpRes] = await Promise.allSettled([expTask, invTask, insTask, mortTask, salCpTask]);
@@ -717,8 +718,20 @@ async function load() {
 
       if (salCpRes.status === 'fulfilled' && salCpRes.value.unchanged) { S.salCpLoaded = true; S.salCpErr = ''; }
       else if (salCpRes.status === 'fulfilled') {
-        applySalCpData(salCpRes.value);
-        S.salCpErr = '';
+        if (salCpLastPushAt > salCpFetchStartedAt) {
+          S.salCpErr = '';
+        } else if (hasSalCpDirty()) {
+          S.salCpRows = Vouchers.mergeCouponRows(S.salCpRows, salCpRes.value.salCpRows);
+          S.cp = Vouchers.rebuildActiveCoupons(S.salCpRows);
+          S.salCpLoaded = true;
+          if (salCpRes.value.sal && Object.keys(salCpRes.value.sal).length) {
+            applySalCpData({ sal: salCpRes.value.sal });
+          }
+          S.salCpErr = '';
+        } else {
+          applySalCpData(salCpRes.value);
+          S.salCpErr = '';
+        }
       } else {
         S.salCpErr = salCpRes.reason && salCpRes.reason.message ? salCpRes.reason.message : String(salCpRes.reason || '');
       }
@@ -1657,13 +1670,20 @@ function getOrderedGoals(allGoals) {
 }
 
 function cpKeyOf(c) {
-  return `${String(c.n || c['שם'] || '').trim()}|${String(c.c || '').trim()}`;
+  if (c && c._id !== undefined && c._id !== '') return 'id:' + String(c._id);
+  return `${String(c && (c.n || c['שם']) || '').trim()}|${String(c && c.c || '').trim()}`;
 }
 function getCouponOrderKeys(cpList) {
   let saved = Array.isArray(S.cpOrder) ? S.cpOrder.filter(Boolean) : [];
   if (!saved.length) {
     try { const raw = JSON.parse(ls('cp_order') || 'null'); if (Array.isArray(raw)) saved = raw.filter(Boolean); } catch (e) {}
   }
+  const legacyMap = new Map();
+  cpList.forEach(c => {
+    const leg = `${String(c && (c.n || c['שם']) || '').trim()}|${String(c && c.c || '').trim()}`;
+    legacyMap.set(leg, cpKeyOf(c));
+  });
+  saved = saved.map(k => (k.startsWith('id:') ? k : (legacyMap.get(k) || k)));
   const keys = cpList.map(cpKeyOf);
   const setK = new Set(keys);
   const out = saved.filter(k => setK.has(k));
@@ -3867,7 +3887,7 @@ function cpUrlOf(raw) {
 }
 const SALCP_META_KEY = 'salcp_drive_meta';
 const SALCP_DIRTY_KEY = 'salcp_dirty_push';
-let salCpDriveMeta = null, salCpPushTimer = 0, salCpSyncBusy = false, salCpPendingPush = false;
+let salCpDriveMeta = null, salCpPushTimer = 0, salCpSyncBusy = false, salCpPendingPush = false, salCpToastPending = false, salCpLastPushAt = 0;
 try { salCpDriveMeta = JSON.parse(ls(SALCP_META_KEY) || 'null') || null; } catch (e) { salCpDriveMeta = null; }
 if (ls(SALCP_DIRTY_KEY) === '1') salCpPendingPush = true;
 
@@ -3919,6 +3939,16 @@ async function findSalCpDriveFile(finFolderId) {
   return null;
 }
 
+async function downloadSalCpFile(f0) {
+  const isGS = f0.mimeType === 'application/vnd.google-apps.spreadsheet';
+  const dlUrl = isGS
+    ? 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '/export?mimeType=' + encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') + '&supportsAllDrives=true'
+    : 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '?alt=media&supportsAllDrives=true';
+  const mediaRes = await driveFetchWithRetry(dlUrl);
+  if (!mediaRes.ok) throw new Error('שגיאה בהורדת ' + APP_CONFIG.salCpFileName + ' (' + mediaRes.status + ')');
+  return mediaRes.arrayBuffer();
+}
+
 async function getSalCpBuffer(kind = 'salcp') {
   const finFolderId = await resolveFinanceFolderId(false);
   const f0 = await findSalCpDriveFile(finFolderId);
@@ -3930,13 +3960,7 @@ async function getSalCpBuffer(kind = 'salcp') {
     if (!forceReload && (f0.md5Checksum || f0.modifiedTime) && dataKnown(kind) && ls('fm_' + kind) === sig) return null;
     fileSig[kind] = sig;
   }
-  const isGS = f0.mimeType === 'application/vnd.google-apps.spreadsheet';
-  const dlUrl = isGS
-    ? 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '/export?mimeType=' + encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') + '&supportsAllDrives=true'
-    : 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f0.id) + '?alt=media&supportsAllDrives=true';
-  const mediaRes = await driveFetchWithRetry(dlUrl);
-  if (!mediaRes.ok) throw new Error('שגיאה בהורדת ' + APP_CONFIG.salCpFileName + ' (' + mediaRes.status + ')');
-  return mediaRes.arrayBuffer();
+  return downloadSalCpFile(f0);
 }
 
 function parseSalCpBuffer(buffer) {
@@ -3957,53 +3981,17 @@ function parseSalCpBuffer(buffer) {
       }
     }
   }
-  const cwsName = wb.SheetNames.find(n => n.trim() === 'קופונים') || wb.SheetNames.find(n => n.includes('קופונים'));
-  const cws = cwsName ? wb.Sheets[cwsName] : null;
   const _salM = mapSalCells(sal); if (_salM) ensureVert2026Formulas(sal, _salM); if (!sws || !Object.keys(sal).length || !_salM) throw new Error('לא נמצא גיליון "מחשבון שכר" תקין בקובץ ' + APP_CONFIG.salCpFileName + ' (גיליונות: ' + (wb.SheetNames || []).join(', ') + ')');
-  const allRows = [];
-  const activeCp = [];
-  if (cws) {
-    for (let r = 5; r <= 120; r++) {
-      const nameVal = cws['B' + r] ? String(cws['B' + r].v ?? '').trim() : '';
-      const idVal = cws['A' + r] ? cws['A' + r].v : null;
-      if (!nameVal && (idVal === null || idVal === undefined || String(idVal).trim() === '')) break;
-      if (/^סה["״]?כ/.test(nameVal)) break;
-      const initAmt = num(cws['C' + r] && cws['C' + r].v);
-      const curAmt = num(cws['D' + r] && cws['D' + r].v);
-      const codeVal = cws['E' + r] ? String(cws['E' + r].v ?? '').trim() : '';
-      const statusVal = cws['F' + r] ? String(cws['F' + r].v ?? '').trim() : 'פעיל';
-      const notesVal = cws['G' + r] ? String(cws['G' + r].v ?? '').trim() : '';
-      const rowObj = {
-        row: r,
-        id: idVal !== null && idVal !== '' ? idVal : (allRows.length + 1),
-        n: nameVal,
-        init: initAmt,
-        a: curAmt,
-        c: codeVal,
-        status: statusVal || (curAmt > 0 ? 'פעיל' : 'מנוצל'),
-        notes: notesVal
-      };
-      allRows.push(rowObj);
-      if (rowObj.status === 'פעיל' && rowObj.a > 0) {
-        activeCp.push({
-          n: rowObj.n,
-          a: rowObj.a,
-          c: rowObj.c,
-          _id: rowObj.id,
-          _init: rowObj.init,
-          _status: rowObj.status,
-          _notes: rowObj.notes
-        });
-      }
-    }
-  }
-  return { sal, cp: activeCp, salCpRows: allRows };
+  const parsedCp = Vouchers.parseCouponsSheet(wb);
+  return { sal, cp: parsedCp.cp, salCpRows: parsedCp.salCpRows, extraMeta: parsedCp.extraMeta };
 }
 
 function applySalCpData(d) {
   if (!d || typeof d !== 'object') return;
-  S.salCpLoaded = true;
-  if (Array.isArray(d.salCpRows)) S.salCpRows = d.salCpRows;
+  if (Array.isArray(d.salCpRows)) {
+    S.salCpRows = d.salCpRows;
+    S.salCpLoaded = true;
+  }
   if (Array.isArray(d.cp)) S.cp = d.cp;
   if (d.sal && Object.keys(d.sal).length) {
     S.sal = d.sal;
@@ -4013,46 +4001,13 @@ function applySalCpData(d) {
   }
 }
 
-function buildSalCpWorkbookBytes() {
+function buildSalCpWorkbookBytes(extraMeta) {
   if (typeof XLSX === 'undefined') return null;
+  if (!S.salCpLoaded && (!Array.isArray(S.salCpRows) || !S.salCpRows.length)) return null;
   const wb = XLSX.utils.book_new();
 
   // 1. Sheet: קופונים
-  const cpRows = Array.isArray(S.salCpRows) && S.salCpRows.length ? S.salCpRows : [];
-  const lastDataRow = Math.max(5, 4 + cpRows.length);
-  const cws = {};
-  cws['A1'] = { t: 's', v: 'ניהול קופונים, שוברים וגיפטקארדים' };
-  cws['A2'] = { t: 's', v: 'סך יתרה פעילה:' };
-  cws['B2'] = { t: 'n', f: `SUMIFS(D5:D${Math.max(100, lastDataRow)},F5:F${Math.max(100, lastDataRow)},"פעיל")`, z: '#,##0.00" ₪"' };
-  cws['D2'] = { t: 's', v: 'קופונים פעילים:' };
-  cws['E2'] = { t: 'n', f: `COUNTIF(F5:F${Math.max(100, lastDataRow)},"פעיל")`, z: '#,##0' };
-
-  const headers = ['מזהה', 'רשת / שם קופון', 'יתרה התחלתית', 'יתרה נוכחית', 'קוד הטבה / קישור', 'סטטוס', 'הערות'];
-  headers.forEach((h, idx) => {
-    cws[XLSX.utils.encode_cell({ r: 3, c: idx })] = { t: 's', v: h };
-  });
-
-  cpRows.forEach((item, idx) => {
-    const r = 5 + idx;
-    const idNum = Number(item.id) || (idx + 1);
-    const initVal = Number(item.init ?? item.a) || 0;
-    const curVal = Math.max(0, Number(item.a) || 0);
-    const statusStr = curVal <= 0 ? 'מנוצל' : (item.status || 'פעיל');
-    cws['A' + r] = { t: 'n', v: idNum, z: '#,##0' };
-    cws['B' + r] = { t: 's', v: String(item.n || '') };
-    cws['C' + r] = { t: 'n', v: initVal, z: '#,##0.00" ₪"' };
-    cws['D' + r] = { t: 'n', v: curVal, z: '#,##0.00" ₪"' };
-    cws['E' + r] = { t: 's', v: String(item.c || '') };
-    cws['F' + r] = { t: 's', v: statusStr };
-    cws['G' + r] = { t: 's', v: String(item.notes || '') };
-  });
-
-  const totR = lastDataRow + 1;
-  cws['B' + totR] = { t: 's', v: 'סה"כ' };
-  cws['C' + totR] = { t: 'n', f: `SUM(C5:C${lastDataRow})`, z: '#,##0.00" ₪"' };
-  cws['D' + totR] = { t: 'n', f: `SUM(D5:D${lastDataRow})`, z: '#,##0.00" ₪"' };
-  cws['!ref'] = `A1:G${totR}`;
-  XLSX.utils.book_append_sheet(wb, cws, 'קופונים');
+  Vouchers.writeCouponsSheet(wb, S.salCpRows, extraMeta);
 
   // 2. Sheet: מחשבון שכר
   const M = salMap();
@@ -4196,15 +4151,22 @@ function buildSalCpWorkbookBytes() {
   setCell('B40', null, 'SUM(B34:B39)', '#,##0.00" ₪"');
   setCell('C40', 'נטו משוער לאחר כל הניכויים');
 
+  const meta = extraMeta || (typeof Vouchers !== 'undefined' && Vouchers.getLastWorkbookMeta ? Vouchers.getLastWorkbookMeta() : null);
+  if (meta && meta.salCols) sws['!cols'] = meta.salCols;
   sws['!ref'] = 'A1:E40';
   XLSX.utils.book_append_sheet(wb, sws, 'מחשבון שכר');
+  if (typeof Vouchers !== 'undefined' && Vouchers.appendExtraSheets) Vouchers.appendExtraSheets(wb, meta);
 
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   return out instanceof Uint8Array ? out : new Uint8Array(out);
 }
 
-function scheduleSalCpSync(delay = 1200) {
+function hasSalCpDirty() {
+  return salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1' || (Array.isArray(S.salCpRows) && S.salCpRows.some(r => r && r._dirty));
+}
+function scheduleSalCpSync(delay = 1200, notifyToast = false) {
   salCpPendingPush = true;
+  if (notifyToast) salCpToastPending = true;
   ls(SALCP_DIRTY_KEY, '1');
   clearTimeout(salCpPushTimer);
   salCpPushTimer = setTimeout(() => { syncSalCpToDrive(); }, delay);
@@ -4216,243 +4178,152 @@ async function syncSalCpToDrive() {
     ls(SALCP_DIRTY_KEY, '1');
     return false;
   }
-  if (!token && !ls('rt')) return false;
-  if (salCpSyncBusy) return false;
+  if (!token && !ls('rt')) {
+    if (salCpToastPending) { salCpToastPending = false; showToast('הסנכרון נכשל', 'err'); }
+    return false;
+  }
+  if (salCpSyncBusy) {
+    salCpPendingPush = true;
+    return false;
+  }
   salCpSyncBusy = true;
   try {
     if (!token && ls('rt')) await refresh();
-    let fileId = salCpDriveMeta && salCpDriveMeta.fileId;
-    if (!fileId) {
-      const finFolderId = await resolveFinanceFolderId(true);
-      const found = await findSalCpDriveFile(finFolderId);
-      if (found) fileId = found.id;
-      if (!fileId) {
-        const bytes = buildSalCpWorkbookBytes();
-        if (!bytes) return false;
-        const boundary = '-------myMoneySalCpBoundary' + Date.now();
-        const meta = { name: APP_CONFIG.salCpFileName, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
-        if (finFolderId) meta.parents = [finFolderId];
-        const bodyBlob = new Blob([
-          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
-          JSON.stringify(meta),
-          `\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
-          bytes,
-          `\r\n--${boundary}--`
-        ], { type: `multipart/related; boundary=${boundary}` });
-        const cRes = await driveFetchWithRetry('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,md5Checksum,modifiedTime', {
-          method: 'POST',
-          headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-          body: bodyBlob
-        });
-        if (!cRes.ok) return false;
-        const created = await cRes.json();
-        fileId = created.id;
-        salCpDriveMeta = { fileId, folderId: finFolderId || '' };
-        ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
-        if (created.md5Checksum || created.modifiedTime) {
-          ls('fm_salcp', 'p6|' + fileId + '|' + (created.md5Checksum || created.modifiedTime || ''));
-        }
-        salCpPendingPush = false;
-        ls(SALCP_DIRTY_KEY, null);
-        return true;
+    if (!token) throw new Error('missing_token');
+
+    let fileMeta = null;
+    let finFolderId = (salCpDriveMeta && salCpDriveMeta.folderId) || '';
+    if (salCpDriveMeta && salCpDriveMeta.fileId) {
+      const mRes = await driveFetchWithRetry(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(salCpDriveMeta.fileId)}?fields=id,name,mimeType,parents,modifiedTime,md5Checksum,trashed&supportsAllDrives=true`);
+      if (mRes.status === 404) {
+        salCpDriveMeta = null;
+        ls(SALCP_META_KEY, null);
+      } else if (!mRes.ok) {
+        throw new Error('drive_meta_' + mRes.status);
+      } else {
+        const mJson = await mRes.json();
+        if (mJson && !mJson.trashed) fileMeta = mJson;
+        else { salCpDriveMeta = null; ls(SALCP_META_KEY, null); }
       }
     }
 
-    const bytes = buildSalCpWorkbookBytes();
-    if (!bytes) return false;
-    const uRes = await driveFetchWithRetry(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media&supportsAllDrives=true&fields=id,md5Checksum,modifiedTime`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-      body: bytes
-    });
-    if (uRes.status === 404) { salCpDriveMeta = null; ls(SALCP_META_KEY, null); return false; }
-    if (!uRes.ok) return false;
-    const updMeta = await uRes.json().catch(() => ({}));
-    salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId };
+    if (!fileMeta) {
+      finFolderId = await resolveFinanceFolderId(true);
+      fileMeta = await findSalCpDriveFile(finFolderId);
+    }
+
+    let remoteExtraMeta = null;
+    if (fileMeta) {
+      const remoteBuf = await downloadSalCpFile(fileMeta);
+      const remoteData = parseSalCpBuffer(remoteBuf);
+      remoteExtraMeta = remoteData.extraMeta || null;
+      const hasLocalCoupons = S.salCpLoaded || (Array.isArray(S.salCpRows) && S.salCpRows.length > 0);
+      S.salCpRows = hasLocalCoupons
+        ? Vouchers.mergeCouponRows(S.salCpRows, remoteData.salCpRows)
+        : remoteData.salCpRows;
+      S.cp = Vouchers.rebuildActiveCoupons(S.salCpRows);
+      S.salCpLoaded = true;
+      if ((!S.sal || !Object.keys(S.sal).length) && remoteData.sal && Object.keys(remoteData.sal).length) {
+        applySalCpData({ sal: remoteData.sal });
+      }
+    } else {
+      // Never create an empty coupons sheet from salary simulator before coupons exist
+      if (!S.salCpLoaded && (!Array.isArray(S.salCpRows) || !S.salCpRows.length)) {
+        salCpPendingPush = false;
+        ls(SALCP_DIRTY_KEY, null);
+        return false;
+      }
+    }
+
+    const bytes = buildSalCpWorkbookBytes(remoteExtraMeta);
+    if (!bytes) throw new Error('build_failed');
+
+    let savedMeta = null;
+    let fileId = fileMeta && fileMeta.id;
+    if (!fileId) {
+      const boundary = '-------myMoneySalCpBoundary' + Date.now();
+      const meta = { name: APP_CONFIG.salCpFileName, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+      if (finFolderId) meta.parents = [finFolderId];
+      const bodyBlob = new Blob([
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+        JSON.stringify(meta),
+        `\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
+        bytes,
+        `\r\n--${boundary}--`
+      ], { type: `multipart/related; boundary=${boundary}` });
+      const cRes = await driveFetchWithRetry('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,md5Checksum,modifiedTime', {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body: bodyBlob
+      });
+      if (!cRes.ok) throw new Error('drive_create_' + cRes.status);
+      savedMeta = await cRes.json();
+      fileId = savedMeta.id;
+    } else {
+      const uRes = await driveFetchWithRetry(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media&supportsAllDrives=true&fields=id,md5Checksum,modifiedTime`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+        body: bytes
+      });
+      if (uRes.status === 404) {
+        salCpDriveMeta = null;
+        ls(SALCP_META_KEY, null);
+        throw new Error('drive_404');
+      }
+      if (!uRes.ok) throw new Error('drive_patch_' + uRes.status);
+      savedMeta = await uRes.json().catch(() => ({}));
+    }
+
+    if (Array.isArray(S.salCpRows)) {
+      S.salCpRows.forEach(r => { if (r) delete r._dirty; });
+    }
+    salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId, folderId: finFolderId || (salCpDriveMeta && salCpDriveMeta.folderId) || '' };
     ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
-    if (updMeta && (updMeta.md5Checksum || updMeta.modifiedTime)) {
-      ls('fm_salcp', 'p6|' + fileId + '|' + (updMeta.md5Checksum || updMeta.modifiedTime || ''));
+    if (savedMeta && (savedMeta.md5Checksum || savedMeta.modifiedTime)) {
+      ls('fm_salcp', 'p6|' + fileId + '|' + (savedMeta.md5Checksum || savedMeta.modifiedTime || ''));
     }
     salCpPendingPush = false;
     ls(SALCP_DIRTY_KEY, null);
+    salCpLastPushAt = Date.now();
+    S.salCpErr = '';
+    saveSnap();
+    if (salCpToastPending) {
+      salCpToastPending = false;
+      showToast('סונכרן לדרייב ✓');
+    }
+    if (!$('nav').hidden && S.tab === 'more' && (S.sub === 'cp' || S.sub === 'sl' || !S.sub)) {
+      drawKeepScroll();
+    }
     return true;
   } catch (e) {
+    if (salCpToastPending && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      salCpToastPending = false;
+      showToast('הסנכרון נכשל', 'err');
+    }
     return false;
   } finally {
     salCpSyncBusy = false;
+    if (salCpPendingPush && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      scheduleSalCpSync(1500);
+    }
   }
 }
 
 function rebuildActiveCouponsFromRows() {
   if (!Array.isArray(S.salCpRows)) return;
-  S.cp = S.salCpRows
-    .filter(r => (r.status || 'פעיל') === 'פעיל' && (+r.a || 0) > 0)
-    .map(r => ({ n: r.n, a: +r.a || 0, c: r.c || '', _id: r.id, _init: r.init, _status: r.status, _notes: r.notes }));
+  S.cp = Vouchers.rebuildActiveCoupons(S.salCpRows);
 }
 
 function syncCouponEditToRows(cpIdx, newName, newAmt, newCode, markRedeemed = false) {
-  const item = S.cp[cpIdx];
-  if (!item) return;
-  if (!Array.isArray(S.salCpRows) || !S.salCpRows.length) {
-    S.salCpRows = S.cp.map((x, i) => ({
-      row: 5 + i,
-      id: x._id || (i + 1),
-      n: x.n,
-      init: x._init ?? x.a,
-      a: x.a,
-      c: x.c || '',
-      status: x.a > 0 ? 'פעיל' : 'מנוצל',
-      notes: x._notes || ''
-    }));
-  }
-  const target = S.salCpRows.find(r => (item._id !== undefined && String(r.id) === String(item._id)) || (r.n === item.n && Math.abs((+r.a || 0) - (+item.a || 0)) < 0.001 && String(r.c || '') === String(item.c || '')));
-  if (target) {
-    target.n = newName;
-    target.a = markRedeemed ? 0 : Math.max(0, Number(newAmt) || 0);
-    target.c = newCode;
-    target.status = target.a <= 0 ? 'מנוצל' : 'פעיל';
-  }
-  rebuildActiveCouponsFromRows();
-  S.salCpLoaded = true;
+  Vouchers.syncEditToRows(S, cpIdx, newName, newAmt, newCode, markRedeemed);
 }
 
 function addNewCouponRow(name, amt, code, notes = '') {
-  if (!Array.isArray(S.salCpRows)) S.salCpRows = [];
-  const maxId = S.salCpRows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
-  const cleanAmt = Math.max(0, Number(amt) || 0);
-  const newRow = {
-    row: 5 + S.salCpRows.length,
-    id: maxId + 1,
-    n: String(name || '').trim(),
-    init: cleanAmt,
-    a: cleanAmt,
-    c: String(code || '').trim(),
-    status: cleanAmt > 0 ? 'פעיל' : 'מנוצל',
-    notes: String(notes || '').trim()
-  };
-  S.salCpRows.push(newRow);
-  rebuildActiveCouponsFromRows();
-  S.salCpLoaded = true;
+  Vouchers.addRow(S, name, amt, code, notes);
 }
 
 function cp() {
-  if (!S.cp.length) return `<div class="card pw-empty-card"><p class="mut">${S.exp.length ? 'לא נמצאו קופונים בקובץ ההוצאות.' : ''}הקופונים זמינים אחרי סנכרון עם הדרייב.</p></div>`;
-  const activeIdx = (S.cpIdx !== null && S.cpIdx !== undefined && S.cp[S.cpIdx]) ? S.cpIdx : null;
-  const cur = activeIdx !== null ? S.cp[activeIdx] : null;
-  const curCode = cur ? String(cur.c || '').trim() : '', curUrl = cpUrlOf(curCode);
-  const ordEd = !!S.cpOrderEdit;
-  const ordered = getOrderedCoupons(S.cp);
-
-  const modal = cur ? `<div class="ms-back" data-cp-close>
-    <div class="ms-sheet" style="max-width:440px">
-      <div class="ms-grab"></div>
-      <div class="row" style="padding:0 0 8px">
-        <h2 style="margin:0">🎟️ ${esc(cur.n)}</h2>
-        <button type="button" class="chip2" data-cp-close style="padding:4px 10px;font-size:12px">✕</button>
-      </div>
-      <div class="card hg" style="padding:14px;margin:6px 0 12px">
-        <div class="lb">יתרה זמינה בקופון</div>
-        <div class="big" style="font-size:28px">${fmt(cur.a)}</div>
-        ${curCode ? `<div class="mut" style="margin-top:6px;word-break:break-all;font-size:12.5px">קוד / קישור: <b>${esc(curCode)}</b></div>` : ''}
-      </div>
-
-      <div style="display:flex;gap:8px;margin-bottom:12px">
-        ${curCode ? `<button type="button" class="pr" data-c="${activeIdx}" style="flex:1;background:var(--b);color:#fff;padding:11px">${curUrl ? 'פתח קישור למימוש ↗' : 'העתק קוד קופון 📋'}</button>` : ''}
-        <button type="button" class="pr" data-cp-redeem-all="${activeIdx}" style="flex:1;background:var(--g);color:#fff;padding:11px">נוצל במלואו ✓</button>
-      </div>
-
-      <details class="ct" ${S.cpEdit ? 'open' : ''}>
-        <summary><span>✎ עריכת פרטי קופון / ניצול חלקי</span></summary>
-        <div style="padding-top:10px">
-          <label class="wf-lbl">שם הרשת / הקופון</label>
-          <input id="cp-f-name" class="wf-inp" type="text" value="${esc(cur.n)}">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-            <div>
-              <label class="wf-lbl">יתרה מעודכנת (₪)</label>
-              <input id="cp-f-amt" class="wf-inp" type="number" inputmode="decimal" min="0" step="0.01" value="${Number(cur.a) || 0}">
-            </div>
-            <div>
-              <label class="wf-lbl">קוד / קישור</label>
-              <input id="cp-f-code" class="wf-inp" type="text" value="${esc(cur.c || '')}">
-            </div>
-          </div>
-          <div class="row" style="margin-top:12px;padding:0;gap:8px">
-            <button type="button" class="pr" data-cp-save="${activeIdx}" style="flex:1;background:var(--g);color:#fff;padding:10px">שמור עדכון ✓</button>
-            <button type="button" class="chip2" data-cp-del="${activeIdx}" style="color:var(--r);padding:9px 12px">מחק קופון</button>
-          </div>
-        </div>
-      </details>
-    </div>
-  </div>` : '';
-
-  const addModal = S.cpAddOpen ? `<div class="ms-back" data-cp-add-close>
-    <div class="ms-sheet" style="max-width:440px">
-      <div class="ms-grab"></div>
-      <div class="row" style="padding:0 0 8px">
-        <h2 style="margin:0">🎟️ הוספת קופון / שובר</h2>
-        <button type="button" class="chip2" data-cp-add-close style="padding:4px 10px;font-size:12px">✕</button>
-      </div>
-      <div style="padding-top:6px">
-        <label class="wf-lbl">שם הרשת / הקופון</label>
-        <input id="cp-add-name" class="wf-inp" type="text" placeholder="למשל: רמי לוי / BuyMe / Swish">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-          <div>
-            <label class="wf-lbl">יתרה / סכום (₪)</label>
-            <input id="cp-add-amt" class="wf-inp" type="number" inputmode="decimal" min="0" step="0.01" placeholder="100">
-          </div>
-          <div>
-            <label class="wf-lbl">קוד / קישור למימוש</label>
-            <input id="cp-add-code" class="wf-inp" type="text" placeholder="קוד או https://...">
-          </div>
-        </div>
-        <div class="row" style="margin-top:14px;padding:0;gap:8px">
-          <button type="button" class="pr" data-cp-add-save style="flex:1;background:var(--g);color:#fff;padding:11px">הוסף ושמור לדרייב ✓</button>
-        </div>
-      </div>
-    </div>
-  </div>` : '';
-
-  return `<div class="card hg pw-cp-hero">
-    <div class="row" style="padding:0;gap:8px;align-items:flex-start">
-      <div>
-        <div class="lb">ארנק קופונים והטבות</div>
-        <div class="big">${fmt(T(S.cp, 'a'))}</div>
-        <span class="chip">${S.cp.length} קופונים פעילים</span>
-      </div>
-      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-        <button type="button" class="chip2" data-cp-add-open style="padding:6px 11px;font-size:12px">+ קופון</button>
-        ${ordEd ? `<button type="button" class="chip2" data-cp-ord-reset style="padding:6px 10px;font-size:12px">איפוס</button>` : ''}
-        <button type="button" class="chip2 ${ordEd ? 'on' : ''}" data-cp-ord-tog style="padding:6px 11px;font-size:12px">${ordEd ? 'סיום ✓' : 'סדר כרטיסים ✎'}</button>
-      </div>
-    </div>
-  </div>${addModal}
-  <div class="cp-grid ${ordEd ? 'ord-mode' : ''}">${ordered.map(({ c, origIdx }, idx) => {
-    const codeStr = String(c.c || '').trim(), codeUrl = cpUrlOf(codeStr);
-    const codeBadge = codeStr ? (codeUrl ? '🔗 קישור למימוש' : `🔑 ${esc(codeStr)}`) : 'ללא קוד';
-    const actionBtn = ordEd
-      ? `<div class="ord-card-ctrls">
-          <span class="ord-pos-badge">#${idx + 1}</span>
-          <button type="button" class="med-btn" data-cp-mv="${idx}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="הזז למעלה">▲</button>
-          <button type="button" class="med-btn" data-cp-mv="${idx}:1" ${idx === ordered.length - 1 ? 'disabled' : ''} aria-label="הזז למטה">▼</button>
-        </div>`
-      : (codeStr ? `<button type="button" class="pr cp-act-btn" data-c="${origIdx}">${codeUrl ? 'פתח' : 'העתק קוד'}</button>` : '');
-
-    return `<div class="cp pw-cp-item ${ordEd ? 'ord-card' : ''}" ${ordEd ? '' : `data-cp-open="${origIdx}" role="button" tabindex="0"`}>
-      <div class="cp-top-row">
-        <div class="am" style="background:${COL[origIdx % 8]}">${fmt(c.a)}</div>
-        <div class="cp-info">
-          <b class="cp-title">${esc(c.n)}</b>
-          <div class="cp-meta-row">
-            <span class="cp-code-txt">${codeBadge}</span>
-          </div>
-        </div>
-      </div>
-      <div class="cp-bot-row">
-        <span class="cp-hint">${ordEd ? 'התאם מיקום ברשימה' : 'לחץ לעריכה וניצול'}</span>
-        ${actionBtn}
-      </div>
-    </div>`;
-  }).join('')}</div>${modal}`;
+  return Vouchers.renderWallet({ S, esc, fmt, T, COL, cpUrlOf, getOrderedCoupons, parseLocalDate, dl });
 }
 const prevNums = {}, rmRed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 function renderBigVal(el, str) {
@@ -4619,7 +4490,7 @@ document.addEventListener('click', async e => {
   const pwNav = e.target.closest('[data-pw-nav]');
   if (pwNav) { switchTab(pwNav.dataset.pwNav); return; }
 
-  const b = e.target.closest('button,[data-y],[data-r],[data-x],[data-n],[data-dn],[data-dot],[data-ex],[data-ex-share],[data-fw],[data-ftog],[data-up-top],[data-sub],[data-mp-open],[data-mp-close],[data-med-tog],[data-med-sz],[data-med-mv],[data-med-reset],[data-hed-tog],[data-hed-mv],[data-hed-vis],[data-hed-reset],[data-quick-gl],[data-w-open],[data-w-view],[data-wv-close],[data-w-edit],[data-w-close],[data-wm],[data-w-save],[data-w-del],[data-w-uncover],[data-w-rm-att],[data-w-rm-pend],[data-wrs],[data-wrc],[data-glf],[data-gls],[data-gl-open],[data-gl-close],[data-gl-zoom],[data-gl-zoom-close],[data-gl-edit],[data-gl-tog],[data-gl-type],[data-gl-prio],[data-gl-save],[data-gl-del],[data-dcs],[data-dcv],[data-dc-edit],[data-dc-del],[data-dc-save],[data-dc-close],[data-cp-open],[data-cp-close],[data-cp-redeem-all],[data-cp-save],[data-cp-del],[data-alert-go],[data-gs-open],[data-gs-close],[data-gs-wr],[data-gs-gl],[data-gs-ym],[data-gs-tab],[data-gs-sub],[data-l],[data-sync],[data-sync-consent],[data-qa-tog],[data-qa-reset],[data-qa-mv],[data-qa-vis]');
+  const b = e.target.closest('button,[data-y],[data-r],[data-x],[data-n],[data-dn],[data-dot],[data-ex],[data-ex-share],[data-fw],[data-ftog],[data-up-top],[data-sub],[data-mp-open],[data-mp-close],[data-med-tog],[data-med-sz],[data-med-mv],[data-med-reset],[data-hed-tog],[data-hed-mv],[data-hed-vis],[data-hed-reset],[data-quick-gl],[data-w-open],[data-w-view],[data-wv-close],[data-w-edit],[data-w-close],[data-wm],[data-w-save],[data-w-del],[data-w-uncover],[data-w-rm-att],[data-w-rm-pend],[data-wrs],[data-wrc],[data-glf],[data-gls],[data-gl-open],[data-gl-close],[data-gl-zoom],[data-gl-zoom-close],[data-gl-edit],[data-gl-tog],[data-gl-type],[data-gl-prio],[data-gl-save],[data-gl-del],[data-dcs],[data-dcv],[data-dc-edit],[data-dc-del],[data-dc-save],[data-dc-close],[data-cp-open],[data-cp-close],[data-cp-add-open],[data-cp-add-close],[data-cp-add-save],[data-cp-redeem-all],[data-cp-save],[data-cp-del],[data-alert-go],[data-gs-open],[data-gs-close],[data-gs-wr],[data-gs-gl],[data-gs-ym],[data-gs-tab],[data-gs-sub],[data-l],[data-sync],[data-sync-consent],[data-qa-tog],[data-qa-reset],[data-qa-mv],[data-qa-vis]');
   if (!b) { if (!token && ls('rt') && navigator.onLine !== false) refresh().then(ok => ok && load()); return }
   if (b.classList.contains('ms-back') && e.target !== b) return;
   if ('gsOpen' in b.dataset) {
@@ -5064,7 +4935,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.od) openDoc(decodeURIComponent(b.dataset.od), decodeURIComponent(b.dataset.op || ''));
   if (b.dataset.r) { vib(6); S.pv.dr = { r: decodeURIComponent(b.dataset.r), k: b.dataset.k, p: b.dataset.p === '' ? null : +b.dataset.p }; draw(); toDr() }
   if ('fl' in b.dataset) loadFiles();
-  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
+  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'cp' && hasSalCpDirty() && navigator.onLine !== false) syncSalCpToDrive(); if (S.sub == 'sl') { if (hasSalCpDirty()) syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { if (hasSalCpDirty()) syncSalCpToDrive(); else { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
   if ('dcf' in b.dataset) { vib(6); S.dcf = decodeURIComponent(b.dataset.dcf); draw() }
   if (b.dataset.l) { open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener'); return; }
 
@@ -5123,9 +4994,9 @@ document.addEventListener('click', async e => {
     if (!name) { showToast('נא להזין שם קופון / רשת'); return; }
     addNewCouponRow(name, amt, code);
     saveSnap();
-    scheduleSalCpSync();
+    scheduleSalCpSync(1200, true);
     S.cpAddOpen = false;
-    showToast('הקופון נוסף ומסונכרן לדרייב ✓');
+    showToast('נשמר במכשיר');
     draw(true);
     return;
   }
@@ -5135,7 +5006,7 @@ document.addEventListener('click', async e => {
     if (S.cp[idx]) {
       const curItem = S.cp[idx];
       syncCouponEditToRows(idx, curItem.n, 0, curItem.c || '', true);
-      saveSnap(); scheduleSalCpSync(); S.cpIdx = null; showToast('הקופון סומן כנוצל במלואו 🎉'); draw(true);
+      saveSnap(); scheduleSalCpSync(1200, true); S.cpIdx = null; showToast('נשמר במכשיר'); draw(true);
     }
     return;
   }
@@ -5147,7 +5018,7 @@ document.addEventListener('click', async e => {
       const amt = Math.max(0, Number(document.getElementById('cp-f-amt')?.value) || 0);
       const code = (document.getElementById('cp-f-code')?.value || '').trim();
       syncCouponEditToRows(idx, name, amt, code, amt <= 0);
-      saveSnap(); scheduleSalCpSync(); S.cpIdx = null; showToast('הקופון עודכן ומסונכרן ✓'); draw(true);
+      saveSnap(); scheduleSalCpSync(1200, true); S.cpIdx = null; showToast('נשמר במכשיר'); draw(true);
     }
     return;
   }
@@ -5155,13 +5026,8 @@ document.addEventListener('click', async e => {
     const idx = +b.dataset.cpDel;
     if (S.cp[idx] && confirm(`למחוק את הקופון "${S.cp[idx].n}"?`)) {
       vib(10);
-      const item = S.cp[idx];
-      if (Array.isArray(S.salCpRows)) {
-        const rIdx = S.salCpRows.findIndex(r => (item._id !== undefined && String(r.id) === String(item._id)) || (r.n === item.n && Math.abs((+r.a || 0) - (+item.a || 0)) < 0.001));
-        if (rIdx >= 0) S.salCpRows.splice(rIdx, 1);
-      }
-      S.cp.splice(idx, 1);
-      saveSnap(); scheduleSalCpSync(); S.cpIdx = null; showToast('הקופון נמחק'); draw(true);
+      Vouchers.softDeleteRow(S, idx);
+      saveSnap(); scheduleSalCpSync(1200, true); S.cpIdx = null; showToast('נשמר במכשיר'); draw(true);
     }
     return;
   }
@@ -5202,6 +5068,7 @@ document.addEventListener('keydown', e => {
   if (S.wForm) { if (S.wSaving) return; S.wForm = null; S.wPendingCover = null; S.wPendingFiles = []; S.wErr = ''; draw(true); return }
   if (S.wViewId) { S.wViewId = ''; draw(true); return }
   if (S.dcForm) { S.dcForm = null; draw(true); return }
+  if (S.cpAddOpen) { S.cpAddOpen = false; draw(true); return }
   if (S.cpIdx !== null && S.cpIdx !== undefined) { S.cpIdx = null; S.cpEdit = false; draw(true); return }
   if (S.glForm) { if (S.glSaving) return; S.glForm = null; S.glPendingCover = null; S.glErr = ''; draw(true); return }
   if (S.pick) { S.pick = null; draw(true); return }
@@ -5263,7 +5130,8 @@ window._onShopLoaded = () => {
     if (document.visibilityState == 'visible' && navigator.onLine !== false) {
       if (ls('rt')) { let t; try { t = JSON.parse(ls('tok')) } catch (e) { } if (!t || t.e < Date.now()) refresh().then(ok => ok && load()) }
       if (S.tab === 'shop' && window._shopSync) window._shopSync('pull', true);
-      if (S.tab === 'more' && S.sub === 'sl') { if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive(); else if (!S.salCpLoaded) syncSalDrive('pull'); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); S.salCpErr = ''; draw(true); } }).catch(() => {}); }
+      if (S.tab === 'more' && S.sub === 'cp' && hasSalCpDirty()) syncSalCpToDrive();
+      if (S.tab === 'more' && S.sub === 'sl') { if (hasSalCpDirty()) syncSalCpToDrive(); else if (!S.salCpLoaded) syncSalDrive('pull'); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { if (hasSalCpDirty()) syncSalCpToDrive(); else { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } S.salCpErr = ''; draw(true); } }).catch(() => {}); }
     }
   });
 })();
