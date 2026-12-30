@@ -4253,6 +4253,14 @@ async function syncSalCpToDrive() {
       }
     }
 
+    const pushedSnap = new Map();
+    if (Array.isArray(S.salCpRows)) {
+      S.salCpRows.forEach(r => {
+        if (r && r.id !== undefined && r.id !== '') {
+          pushedSnap.set(String(r.id), Number(r.updatedAt) || 0);
+        }
+      });
+    }
     const bytes = buildSalCpWorkbookBytes(remoteExtraMeta);
     if (!bytes) throw new Error('build_failed');
 
@@ -4292,16 +4300,30 @@ async function syncSalCpToDrive() {
       savedMeta = await uRes.json().catch(() => ({}));
     }
 
+    let anyDirtyLeft = false;
     if (Array.isArray(S.salCpRows)) {
-      S.salCpRows.forEach(r => { if (r) delete r._dirty; });
+      S.salCpRows.forEach(r => {
+        if (!r || !r._dirty) return;
+        const key = (r.id !== undefined && r.id !== '') ? String(r.id) : null;
+        if (key !== null && pushedSnap.has(key) && (Number(r.updatedAt) || 0) === pushedSnap.get(key)) {
+          delete r._dirty;
+        } else {
+          anyDirtyLeft = true;
+        }
+      });
     }
     salCpDriveMeta = { ...(salCpDriveMeta || {}), fileId, folderId: finFolderId || (salCpDriveMeta && salCpDriveMeta.folderId) || '' };
     ls(SALCP_META_KEY, JSON.stringify(salCpDriveMeta));
     if (savedMeta && (savedMeta.md5Checksum || savedMeta.modifiedTime)) {
       ls('fm_salcp', 'p6|' + fileId + '|' + (savedMeta.md5Checksum || savedMeta.modifiedTime || ''));
     }
-    salCpPendingPush = false;
-    ls(SALCP_DIRTY_KEY, null);
+    if (anyDirtyLeft) {
+      salCpPendingPush = true;
+      ls(SALCP_DIRTY_KEY, '1');
+    } else {
+      salCpPendingPush = false;
+      ls(SALCP_DIRTY_KEY, null);
+    }
     salCpLastPushAt = Date.now();
     S.salCpErr = '';
     saveSnap();

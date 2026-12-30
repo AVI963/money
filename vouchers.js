@@ -212,10 +212,21 @@
     return s;
   }
 
+  function hasAmount(val) {
+    return val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val));
+  }
+
+  function isRowActive(r) {
+    if (!r || r.deletedAt) return false;
+    if ((r.status || 'פעיל') !== 'פעיל') return false;
+    if (isExpiredDate(r.x)) return false;
+    return !hasAmount(r.a) || Number(r.a) > 0;
+  }
+
   function mapRowToCp(r) {
     return {
       n: r.n,
-      a: +r.a || 0,
+      a: hasAmount(r.a) ? (+r.a || 0) : null,
       c: r.c || '',
       x: r.x || '',
       vType: r.vType || '',
@@ -223,7 +234,7 @@
       driveFileId: r.driveFileId || '',
       history: Array.isArray(r.history) ? r.history : [],
       _id: r.id,
-      _init: r.init,
+      _init: hasAmount(r.init) ? (+r.init || 0) : null,
       _status: r.status,
       _notes: r.notes || '',
       _updatedAt: r.updatedAt || 0
@@ -232,14 +243,13 @@
 
   function isRowArchived(r) {
     if (!r || r.deletedAt) return false;
-    return (+r.a || 0) <= 0 || r.status === 'מנוצל' || isExpiredDate(r.x);
+    if (r.status === 'מנוצל' || isExpiredDate(r.x)) return true;
+    return hasAmount(r.a) && Number(r.a) <= 0;
   }
 
   function rebuildActiveCoupons(salCpRows) {
     if (!Array.isArray(salCpRows)) return [];
-    return salCpRows
-      .filter(r => r && !r.deletedAt && (r.status || 'פעיל') === 'פעיל' && (+r.a || 0) > 0 && !isExpiredDate(r.x))
-      .map(mapRowToCp);
+    return salCpRows.filter(isRowActive).map(mapRowToCp);
   }
 
   function getArchivedCoupons(salCpRows) {
@@ -286,8 +296,12 @@
         if (!nameVal && (idVal === null || idVal === undefined || String(idVal).trim() === '')) continue;
         if (/^סה["״]?כ/.test(nameVal)) break;
 
-        const initAmt = numFn(cws['C' + r] && cws['C' + r].v);
-        const curAmt = numFn(cws['D' + r] && cws['D' + r].v);
+        const rawInit = cws['C' + r] ? cws['C' + r].v : undefined;
+        const rawCur = cws['D' + r] ? cws['D' + r].v : undefined;
+        const hasInit = rawInit !== undefined && rawInit !== null && String(rawInit).trim() !== '';
+        const hasCur = rawCur !== undefined && rawCur !== null && String(rawCur).trim() !== '';
+        const initAmt = hasInit ? numFn(rawInit) : null;
+        const curAmt = hasCur ? numFn(rawCur) : null;
         const codeVal = cws['E' + r] ? String(cws['E' + r].v ?? '').trim() : '';
         const statusVal = cws['F' + r] ? String(cws['F' + r].v ?? '').trim() : 'פעיל';
         const notesVal = cws['G' + r] ? String(cws['G' + r].v ?? '').trim() : '';
@@ -315,7 +329,7 @@
           init: initAmt,
           a: isDeleted ? 0 : curAmt,
           c: codeVal,
-          status: isDeleted ? 'נמחק' : (statusVal || (curAmt > 0 ? 'פעיל' : 'מנוצל')),
+          status: isDeleted ? 'נמחק' : (statusVal || (curAmt === null || curAmt > 0 ? 'פעיל' : 'מנוצל')),
           notes: notesVal,
           x: expVal,
           vType: vTypeVal,
@@ -449,14 +463,21 @@
       if (isNumId) cws['A' + r] = { t: 'n', v: Number(rawId), z: '#,##0' };
       else cws['A' + r] = { t: 's', v: String(rawId || (idx + 1)) };
 
-      const initVal = Number(item.init ?? item.a) || 0;
+      const hasInit = hasAmount(item.init) || hasAmount(item.a);
+      const initVal = hasAmount(item.init) ? Number(item.init) : (hasAmount(item.a) ? Number(item.a) : null);
       const isDeleted = (Number(item.deletedAt) || 0) > 0 || item.status === 'נמחק';
-      const curVal = isDeleted ? 0 : Math.max(0, Number(item.a) || 0);
-      const statusStr = isDeleted ? 'נמחק' : (curVal <= 0 ? 'מנוצל' : (item.status || 'פעיל'));
+      const hasCur = !isDeleted && hasAmount(item.a);
+      const curVal = isDeleted ? 0 : (hasCur ? Math.max(0, Number(item.a)) : null);
+      const statusStr = isDeleted
+        ? 'נמחק'
+        : (item.status === 'מנוצל'
+          ? 'מנוצל'
+          : (hasCur && curVal <= 0 ? 'מנוצל' : (item.status || 'פעיל')));
 
       cws['B' + r] = { t: 's', v: String(item.n || '') };
-      cws['C' + r] = { t: 'n', v: initVal, z: '#,##0.00" ₪"' };
-      cws['D' + r] = { t: 'n', v: curVal, z: '#,##0.00" ₪"' };
+      if (hasInit && initVal !== null) cws['C' + r] = { t: 'n', v: initVal, z: '#,##0.00" ₪"' };
+      if (isDeleted) cws['D' + r] = { t: 'n', v: 0, z: '#,##0.00" ₪"' };
+      else if (hasCur && curVal !== null) cws['D' + r] = { t: 'n', v: curVal, z: '#,##0.00" ₪"' };
       cws['E' + r] = { t: 's', v: String(item.c || '') };
       cws['F' + r] = { t: 's', v: statusStr };
       cws['G' + r] = { t: 's', v: String(item.notes || '') };
@@ -541,7 +562,7 @@
         vCat: x.vCat || '',
         driveFileId: x.driveFileId || '',
         history: Array.isArray(x.history) ? x.history : [],
-        status: x.a > 0 ? 'פעיל' : 'מנוצל',
+        status: (!hasAmount(x.a) || Number(x.a) > 0) ? (x._status || 'פעיל') : 'מנוצל',
         notes: x._notes || '',
         updatedAt: x._updatedAt || 0,
         deletedAt: 0
@@ -569,9 +590,15 @@
     if (rIdx >= 0) {
       const target = state.salCpRows[rIdx];
       target.n = newName;
-      target.a = markRedeemed ? 0 : Math.max(0, Number(newAmt) || 0);
+      if (markRedeemed) {
+        target.a = hasAmount(target.a) ? 0 : target.a;
+        target.status = 'מנוצל';
+      } else {
+        const rawNew = (newAmt === null || newAmt === undefined || String(newAmt).trim() === '') ? null : Number(newAmt);
+        target.a = (rawNew !== null && Number.isFinite(rawNew)) ? Math.max(0, rawNew) : null;
+        target.status = (target.a === null || target.a > 0) ? 'פעיל' : 'מנוצל';
+      }
       target.c = newCode;
-      target.status = target.a <= 0 ? 'מנוצל' : 'פעיל';
       target.updatedAt = Date.now();
       target._dirty = true;
     }
@@ -581,7 +608,8 @@
 
   function addRow(state, name, amt, code, notes = '', extra = {}) {
     if (!Array.isArray(state.salCpRows)) state.salCpRows = [];
-    const cleanAmt = Math.max(0, Number(amt) || 0);
+    const rawAmt = (amt === null || amt === undefined || String(amt).trim() === '') ? null : Number(amt);
+    const cleanAmt = (rawAmt !== null && Number.isFinite(rawAmt)) ? Math.max(0, rawAmt) : null;
     const now = Date.now();
     const newRow = {
       row: 5 + state.salCpRows.length,
@@ -595,7 +623,7 @@
       vCat: String(extra.vCat || '').trim(),
       driveFileId: String(extra.driveFileId || '').trim(),
       history: Array.isArray(extra.history) ? extra.history : [],
-      status: cleanAmt > 0 ? 'פעיל' : 'מנוצל',
+      status: (cleanAmt === null || cleanAmt > 0) ? 'פעיל' : 'מנוצל',
       notes: String(notes || '').trim(),
       updatedAt: now,
       deletedAt: 0,
@@ -1399,7 +1427,7 @@
 
   function buildFilteredList(S, getOrderedCoupons) {
     ensureRowsFromCp(S);
-    const activeRows = (S.salCpRows || []).filter(r => r && !r.deletedAt && (r.status || 'פעיל') === 'פעיל' && (+r.a || 0) > 0 && !isExpiredDate(r.x));
+    const activeRows = (S.salCpRows || []).filter(isRowActive);
     const archivedRows = (S.salCpRows || []).filter(isRowArchived);
     const sourceRows = ui.viewTab === 'archive' ? archivedRows : activeRows;
 
@@ -1474,7 +1502,7 @@
 
       return `<div class="cp pw-cp-item ${ordEd ? 'ord-card' : ''} ${ui.viewTab === 'archive' ? 'vp-archive-card' : ''}" ${ordEd ? '' : `data-vp-open="${esc(r.id)}" role="button" tabindex="0"`}>
         <div class="cp-top-row">
-          <div class="am" style="background:${COL[colorIdx]}">${fmt(r.a)}</div>
+          <div class="am" style="background:${COL[colorIdx]}">${hasAmount(r.a) ? fmt(r.a) : 'ללא סכום'}</div>
           <div class="cp-info">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
               <b class="cp-title">${esc(r.n)}</b>
@@ -1536,7 +1564,7 @@
         ? `<div style="margin-bottom:10px;text-align:center"><img class="vp-img-preview" src="${esc(typeof driveThumbUrl === 'function' ? driveThumbUrl(m.driveFileId) : '')}" data-did="${esc(m.driveFileId)}" alt="תצוגה מקדימה" onerror="this.style.display='none'"></div>`
         : '';
       const dupBanner = m.dupMatch
-        ? `<div class="vp-dup-warn">⚠️ <b>אזהרת כפילות:</b> קוד זה כבר קיים בארנק בשובר <b>"${esc(m.dupMatch.n)}"</b> (${esc(m.dupMatch.status || 'פעיל')}, יתרה ${fmt(m.dupMatch.a || 0)}).</div>`
+        ? `<div class="vp-dup-warn">⚠️ <b>אזהרת כפילות:</b> קוד זה כבר קיים בארנק בשובר <b>"${esc(m.dupMatch.n)}"</b> (${esc(m.dupMatch.status || 'פעיל')}, יתרה ${hasAmount(m.dupMatch.a) ? fmt(m.dupMatch.a) : 'ללא סכום'}).</div>`
         : '';
       const errBanner = m.err ? `<div class="vp-warn-box">${esc(m.err)}</div>` : '';
 
@@ -1637,9 +1665,9 @@
           <div class="row" style="padding:0">
             <div>
               <div class="lb">יתרה זמינה</div>
-              <div class="big" style="font-size:28px">${fmt(row.a)}</div>
+              <div class="big" style="font-size:28px">${hasAmount(row.a) ? fmt(row.a) : 'ללא סכום'}</div>
             </div>
-            ${Number(row.init) > 0 && Number(row.init) !== Number(row.a) ? `<div style="text-align:end"><div class="lb">סכום מקורי</div><b>${fmt(row.init)}</b></div>` : ''}
+            ${hasAmount(row.init) && Number(row.init) > 0 && hasAmount(row.a) && Number(row.init) !== Number(row.a) ? `<div style="text-align:end"><div class="lb">סכום מקורי</div><b>${fmt(row.init)}</b></div>` : ''}
           </div>
         </div>
 
@@ -1653,14 +1681,17 @@
           </div>
         </div>` : (url ? `<div style="margin-bottom:12px"><button type="button" class="pr" data-l="${encodeURIComponent(url)}" style="width:100%;background:var(--b);color:#fff;padding:11px">פתח קישור למימוש ↗</button></div>` : '')}
 
-        ${(+row.a || 0) > 0 ? `<div class="card" style="padding:12px;margin:0 0 12px">
+        ${hasAmount(row.a) && Number(row.a) > 0 ? `<div class="card" style="padding:12px;margin:0 0 12px">
           <div class="lb" style="margin-bottom:6px">מימוש בקופה</div>
           ${ui.redeemErr ? `<div class="vp-warn-box" style="margin-bottom:8px">${esc(ui.redeemErr)}</div>` : ''}
           <div style="display:flex;gap:8px;align-items:center">
             <input id="vp-redeem-amt" class="wf-inp" type="number" inputmode="decimal" min="0.01" step="0.01" max="${Number(row.a) || 0}" placeholder="סכום שמומש (₪)" value="${Number(row.a) || ''}" style="flex:1;margin:0">
             <button type="button" class="pr" data-vp-redeem="${esc(row.id)}" style="background:var(--g);color:#fff;padding:10px 16px;white-space:nowrap">מימשתי ✓</button>
           </div>
-        </div>` : ''}
+        </div>` : (!hasAmount(row.a) && (row.status || 'פעיל') === 'פעיל' ? `<div class="card" style="padding:12px;margin:0 0 12px">
+          <div class="lb" style="margin-bottom:6px">סטטוס שימוש</div>
+          <button type="button" class="pr" data-vp-mark-used="${esc(row.id)}" style="width:100%;background:var(--g);color:#fff;padding:10px 16px">סמן כנוצל ✓</button>
+        </div>` : '')}
 
         ${row.driveFileId ? `<div class="card" style="padding:12px;margin:0 0 12px">
           <div class="row" style="padding:0">
@@ -1690,7 +1721,7 @@
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
               <div>
                 <label class="wf-lbl">יתרה נוכחית (₪)</label>
-                <input id="vp-e-amt" class="wf-inp" type="number" inputmode="decimal" min="0" step="0.01" value="${Number(row.a) || 0}">
+                <input id="vp-e-amt" class="wf-inp" type="number" inputmode="decimal" min="0" step="0.01" placeholder="ללא סכום" value="${hasAmount(row.a) ? Number(row.a) : ''}">
               </div>
               <div>
                 <label class="wf-lbl">תוקף</label>
@@ -1782,7 +1813,7 @@
       const d = daysUntilExpiry(r.x);
       return d !== null && d >= 0 && d <= 45;
     }).length;
-    const totalActive = activeRows.reduce((s, r) => s + (+r.a || 0), 0);
+    const totalActive = activeRows.reduce((s, r) => s + (hasAmount(r.a) ? (+r.a || 0) : 0), 0);
     const ordEd = ui.viewTab === 'active' && !!S.cpOrderEdit;
 
     const hero = `<div class="card hg pw-cp-hero">
@@ -1855,7 +1886,7 @@
     const dup = findDuplicateVoucher(ui.addModal.code, ui.addModal.url, rows);
     ui.addModal.dupMatch = dup;
     slot.innerHTML = dup
-      ? `<div class="vp-dup-warn">⚠️ <b>אזהרת כפילות:</b> קוד זה כבר קיים בארנק בשובר <b>"${esc(dup.n)}"</b> (${esc(dup.status || 'פעיל')}, יתרה ${fmt(dup.a || 0)}).</div>`
+      ? `<div class="vp-dup-warn">⚠️ <b>אזהרת כפילות:</b> קוד זה כבר קיים בארנק בשובר <b>"${esc(dup.n)}"</b> (${esc(dup.status || 'פעיל')}, יתרה ${hasAmount(dup.a) ? fmt(dup.a) : 'ללא סכום'}).</div>`
       : '';
   }
 
@@ -1912,7 +1943,7 @@
       }
     }
 
-    const b = t.closest('[data-vp-add-open],[data-vp-add-close],[data-vp-add-mode],[data-vp-parse-text],[data-vp-add-save],[data-vp-open],[data-vp-close],[data-vp-copy],[data-vp-bmode],[data-vp-redeem],[data-vp-undo],[data-vp-edit-save],[data-vp-del],[data-vp-tab],[data-vp-cat],[data-vp-sort],[data-vp-ord-tog],[data-vp-ord-reset],[data-vp-mv],[data-vp-quick-act],[data-vp-share-open],[data-vp-share-close],[data-vp-share-grant],[data-vp-share-revoke]');
+    const b = t.closest('[data-vp-add-open],[data-vp-add-close],[data-vp-add-mode],[data-vp-parse-text],[data-vp-add-save],[data-vp-open],[data-vp-close],[data-vp-copy],[data-vp-bmode],[data-vp-redeem],[data-vp-mark-used],[data-vp-undo],[data-vp-edit-save],[data-vp-del],[data-vp-tab],[data-vp-cat],[data-vp-sort],[data-vp-ord-tog],[data-vp-ord-reset],[data-vp-mv],[data-vp-quick-act],[data-vp-share-open],[data-vp-share-close],[data-vp-share-grant],[data-vp-share-revoke]');
     if (!b) return false;
     if (b.classList.contains('ms-back') && t !== b) return true;
 
@@ -1952,7 +1983,8 @@
       const m = ui.addModal;
       if (!m) return true;
       const name = String(m.n || '').trim();
-      const amt = Math.max(0, Number(m.a) || 0);
+      const rawAmtStr = String(m.a ?? '').trim();
+      const amt = rawAmtStr === '' ? null : Math.max(0, Number(rawAmtStr) || 0);
       const codeStr = String(m.code || '').trim();
       const urlStr = String(m.url || '').trim();
       if (!name) {
@@ -2115,6 +2147,24 @@
       return true;
     }
 
+    if (b.dataset.vpMarkUsed !== undefined) {
+      if (typeof vib === 'function') vib(10);
+      const row = findRowById(S, b.dataset.vpMarkUsed);
+      if (!row) return true;
+      row.status = 'מנוצל';
+      row.updatedAt = Date.now();
+      row._dirty = true;
+      S.cp = rebuildActiveCoupons(S.salCpRows);
+      ui.openRowId = null;
+      ui.editOpen = false;
+      releaseWakeLock();
+      if (typeof saveSnap === 'function') saveSnap();
+      if (typeof scheduleSalCpSync === 'function') scheduleSalCpSync(1200, true);
+      if (typeof showToast === 'function') showToast('סומן כנוצל ✓');
+      if (typeof draw === 'function') draw(true);
+      return true;
+    }
+
     if (b.dataset.vpUndo !== undefined) {
       if (typeof vib === 'function') vib(8);
       const idxLast = b.dataset.vpUndo.lastIndexOf(':');
@@ -2142,7 +2192,8 @@
       const row = findRowById(S, b.dataset.vpEditSave);
       if (!row) return true;
       const nm = (document.getElementById('vp-e-name')?.value || '').trim() || row.n;
-      const amt = Math.max(0, Number(document.getElementById('vp-e-amt')?.value) || 0);
+      const rawAmtStr = String(document.getElementById('vp-e-amt')?.value ?? '').trim();
+      const amt = rawAmtStr === '' ? null : Math.max(0, Number(rawAmtStr) || 0);
       const code = (document.getElementById('vp-e-code')?.value || '').trim();
       const exp = (document.getElementById('vp-e-exp')?.value || '').trim();
       const vType = (document.getElementById('vp-e-type')?.value || '').trim();
@@ -2155,7 +2206,7 @@
       row.vType = vType;
       row.vCat = vCat;
       row.notes = notes;
-      row.status = amt <= 0 ? 'מנוצל' : 'פעיל';
+      row.status = (amt === null || amt > 0) ? 'פעיל' : 'מנוצל';
       row.updatedAt = Date.now();
       row._dirty = true;
       S.cp = rebuildActiveCoupons(S.salCpRows);

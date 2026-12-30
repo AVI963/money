@@ -37,7 +37,7 @@
     },
     {
       id: 'test',
-      words: ['טסט', 'רישוי', 'רישיון רכב', 'רשיון רכב', 'אגרת רישוי', 'אגרה', 'מכון רישוי', 'קומפיוטסט', 'דינמומטר', 'משרד התחבורה', 'לוחית רישוי']
+      words: ['טסט', 'רישוי', 'רישיון רכב', 'רשיון רכב', 'רישיון', 'רשיון', 'אגרת רישוי', 'אגרה', 'מכון רישוי', 'קומפיוטסט', 'דינמומטר', 'משרד התחבורה', 'לוחית רישוי']
     },
     {
       id: 'insurance',
@@ -77,6 +77,19 @@
   let pushTimer = null;
 
   // ── Normalization & Classification ───────────────────────────────────────
+  const WHOLE_WORDS = new Set([
+    'קנס', 'דוח', 'טסט', 'חובה', 'מקיף', 'צד ג', 'אגרה',
+    'ליברה', 'ווישור', 'wesure', 'aig', 'הראל', 'מגדל', 'כלל', 'פניקס', 'הפניקס', 'מנורה', 'איילון', 'הכשרה', 'שומרה',
+    'רב קו', 'gett', 'yango', 'יאנגו', 'ליים', 'lime', 'bird', 'בירד', 'ווינד', 'wind', 'דוט', 'dott', 'מוביט', 'moovit', 'הופאון', 'hopon', 'אגד', 'דן', 'קווים', 'כפיר',
+    'פנגו', 'pango', 'סלופארק', 'cellopark', 'easypark',
+    'דלק', 'סונול', 'פז', 'מנטה', 'yellow', 'סדש', 'מיקה', 'ten', 'טן',
+    'שמן', 'מגב', 'גרר', 'וישר', 'רישיון', 'רשיון'
+  ]);
+
+  function escapeRegex(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
   function normalizeName(raw) {
     return String(raw || '')
       .toLowerCase()
@@ -84,7 +97,8 @@
       .replace(/["'״׳`´]+/g, '') // Strip Hebrew gershayim/geresh/quotes inside words (e.g. דו"ח -> דוח)
       .replace(/[.,/\\()[\]{}:;!?]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim();
+      .trim()
+      .replace(/(^|\s)([בלהומ]?)רבקו(?=\s|$)/g, '$1$2רב קו');
   }
 
   function classifyByKeywords(rawName) {
@@ -92,9 +106,12 @@
     if (!n) return 'other';
     for (const rule of KEYWORD_RULES) {
       for (const w of rule.words) {
-        if (w.length <= 2) {
-          // Avoid false substring matches on very short Hebrew words like "דן" or "טן"
-          const re = new RegExp(`(?:^|\\s)${w}(?:$|\\s)`);
+        const isLicenseOnly = w === 'רישיון' || w === 'רשיון';
+        if (w.length <= 3 || WHOLE_WORDS.has(w)) {
+          const hasHeb = /[\u0590-\u05FF]/.test(w);
+          const prefix = hasHeb ? '[בלהומ]?' : '';
+          const suffix = isLicenseOnly ? '(?!\\s+נהיגה)' : '';
+          const re = new RegExp(`(?:^|\\s)${prefix}${escapeRegex(w)}${suffix}(?:$|\\s)`);
           if (re.test(n)) return rule.id;
         } else if (n.includes(w)) {
           return rule.id;
@@ -137,11 +154,15 @@
     if (src.excludedNames && typeof src.excludedNames === 'object') {
       for (const [k, v] of Object.entries(src.excludedNames)) {
         if (!v || typeof v !== 'object') continue;
-        base.excludedNames[k] = {
-          val: !!v.val,
-          ts: Number(v.ts) || 0,
-          label: String(v.label || k)
-        };
+        const nk = normalizeName(k) || k;
+        const ts = Number(v.ts) || 0;
+        if (!base.excludedNames[nk] || ts >= base.excludedNames[nk].ts) {
+          base.excludedNames[nk] = {
+            val: !!v.val,
+            ts,
+            label: String(v.label || k)
+          };
+        }
       }
     }
     if (src.excludedTx && typeof src.excludedTx === 'object') {
@@ -153,7 +174,11 @@
     if (src.typeOverrides && typeof src.typeOverrides === 'object') {
       for (const [k, v] of Object.entries(src.typeOverrides)) {
         if (!v || typeof v !== 'object' || !TYPE_MAP[v.type]) continue;
-        base.typeOverrides[k] = { type: v.type, ts: Number(v.ts) || 0 };
+        const nk = normalizeName(k) || k;
+        const ts = Number(v.ts) || 0;
+        if (!base.typeOverrides[nk] || ts >= base.typeOverrides[nk].ts) {
+          base.typeOverrides[nk] = { type: v.type, ts };
+        }
       }
     }
     return base;
@@ -509,10 +534,10 @@
     const now = new Date();
     const curCalYm = now.getFullYear() * 100 + (now.getMonth() + 1);
     const allYms = [...new Set(included.map(x => Number(x.e.ym) || 0).filter(Boolean))].sort((a, b) => a - b);
-    const latestYm = allYms.length ? allYms[allYms.length - 1] : curCalYm;
-    const latestYear = Math.floor(latestYm / 100);
+    const latestYm = curCalYm;
+    const latestYear = now.getFullYear();
 
-    // Current/latest month total (includes one-time)
+    // Current month total (includes one-time)
     const monthItems = included.filter(x => x.e.ym === latestYm);
     const monthTotal = monthItems.reduce((s, x) => s + x.amt, 0);
 
@@ -521,9 +546,10 @@
       .filter(x => Math.floor((x.e.ym || 0) / 100) === latestYear)
       .reduce((s, x) => s + x.amt, 0);
 
-    // 12-month window ending at latest full month (fallback to latestYm if no earlier months)
-    const fullYms = allYms.filter(y => y < curCalYm);
-    const avgEndYm = fullYms.length ? fullYms[fullYms.length - 1] : latestYm;
+    // 12-month window ending at previous full calendar month (including full months with ₪0)
+    const prevFullDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const prevFullYm = prevFullDate.getFullYear() * 100 + (prevFullDate.getMonth() + 1);
+    const avgEndYm = prevFullYm;
     const monthsInDataUpToEnd = allYms.filter(y => y <= avgEndYm);
     const minYm = monthsInDataUpToEnd.length ? monthsInDataUpToEnd[0] : avgEndYm;
     const avgWindow = last12MonthsEnding(avgEndYm).filter(y => y >= minYm);
