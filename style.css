@@ -2716,3 +2716,31 @@ main.pw-screen-anim {
 .hlay-item .chip2,.qa-edit-row .chip2{white-space:nowrap}
 .qa-edit-row,.hlay-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:14px}
 .qa-edit-row .med-btn,.hlay-item .med-btn{border-radius:999px}
+
+
+/* === Vouchers Wallet (v45) === */
+.vp-toolbar{display:grid;gap:8px;margin:8px 0 10px}
+.vp-search-row{display:flex;gap:8px;align-items:center}
+.vp-search-row .wf-inp{flex:1;margin:0}
+.vp-mode-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+.vp-exp-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--r-full);font-size:11px;font-weight:700;white-space:nowrap}
+.vp-exp-badge.crit,.vp-exp-badge.exp{background:rgba(220,38,38,.14);color:#dc2626}
+.vp-exp-badge.warn{background:rgba(217,119,6,.16);color:#d97706}
+.vp-exp-badge.ok{background:var(--card2);color:var(--mut)}
+[data-theme="dark"] .vp-exp-badge.crit,[data-theme="dark"] .vp-exp-badge.exp{background:rgba(248,113,113,.2);color:#fca5a5}
+[data-theme="dark"] .vp-exp-badge.warn{background:rgba(251,191,36,.18);color:#fcd34d}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .vp-exp-badge.crit,:root:not([data-theme="light"]) .vp-exp-badge.exp{background:rgba(248,113,113,.2);color:#fca5a5}
+  :root:not([data-theme="light"]) .vp-exp-badge.warn{background:rgba(251,191,36,.18);color:#fcd34d}
+}
+.vp-inp-miss{border-color:#d97706 !important;box-shadow:0 0 0 2px rgba(217,119,6,.22) !important}
+.vp-dup-warn{background:rgba(217,119,6,.14);border:1px solid rgba(217,119,6,.45);border-radius:var(--r-md);padding:9px 11px;font-size:12.5px;margin-bottom:10px;color:var(--ink)}
+.vp-warn-box{background:rgba(220,38,38,.1);border:1px solid rgba(220,38,38,.35);border-radius:var(--r-md);padding:10px 12px;font-size:12.5px;margin-bottom:10px;color:var(--ink)}
+.vp-barcode-box{background:#ffffff !important;color:#111827 !important;border-radius:14px;padding:14px 12px;margin:0 0 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(15,23,42,.12);box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.vp-barcode-box svg,.vp-barcode-box img,.vp-barcode-box canvas{max-width:100%;height:auto;display:block}
+.vp-code-text{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;font-weight:700;letter-spacing:.6px;word-break:break-all;text-align:center;color:#111827 !important;user-select:all}
+.vp-hist-list{display:grid;gap:6px;margin-top:8px}
+.vp-hist-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--card2);border:1px solid var(--line);border-radius:var(--r-md);font-size:12.5px}
+.vp-img-preview{max-width:100%;max-height:220px;border-radius:var(--r-md);border:1px solid var(--line);display:block;margin:8px auto 0;object-fit:contain;cursor:zoom-in;background:var(--card2)}
+.vp-share-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:var(--card2);border:1px solid var(--line);border-radius:var(--r-md);font-size:12.5px}
+.vp-archive-card{opacity:.86}

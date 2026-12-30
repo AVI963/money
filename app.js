@@ -13,7 +13,8 @@ const APP_CONFIG = Object.assign({
   salCpFileName: 'שכר_וקופונים.xlsx',
   receiptsRootFolder: 'Sedrix',
   receiptsSubFolder: 'קבלות ואחריות',
-  financeSubFolder: 'פיננסי'
+  financeSubFolder: 'פיננסי',
+  vouchersSubFolder: 'שוברים'
 }, window.APP_CONFIG || {});
 
 const CLIENT_ID = APP_CONFIG.clientId;
@@ -164,6 +165,9 @@ function rehydrateSnap(d) {
   if (d.mort) reviveMortDates(d.mort);
   if (!hasSal && S.sal && Object.keys(S.sal).length) { delete d.sal; delete d.salAt }
   Object.assign(S, d);
+  if (Array.isArray(S.salCpRows) && S.salCpRows.length && window.Vouchers && Vouchers.rebuildActiveCoupons) {
+    S.cp = Vouchers.rebuildActiveCoupons(S.salCpRows);
+  }
   return true;
 }
 function syncLabel() {
@@ -756,6 +760,7 @@ async function load() {
       if (window._shopSync) window._shopSync('pull', true);
       if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') syncSalCpToDrive();
       else if (!S.salCpLoaded) syncSalDrive('pull');
+      if (window.Vouchers && Vouchers.checkPendingShare) Vouchers.checkPendingShare();
     } catch (e) {
       S.syncing = false;
       if ((e.code === 401 || /פג/.test(e.message)) && !S.rt2) {
@@ -1250,13 +1255,18 @@ function dc0() {
     if (d.linkId) linkedFileIds.add(d.linkId);
     if (d['קישור']) linkedFileLinks.add(String(d['קישור']).trim());
   });
+  if (Array.isArray(S.salCpRows)) {
+    S.salCpRows.forEach(r => { if (r && r.driveFileId) linkedFileIds.add(String(r.driveFileId).trim()); });
+  }
 
   let L = [];
   if (files) {
+    const vouchersFolderPath = APP_CONFIG.financeSubFolder + ' / ' + (APP_CONFIG.vouchersSubFolder || 'שוברים');
     files.forEach(f => {
       if (f.name === APP_CONFIG.shoppingFileName || f.name === SAL_DRIVE_FILE || /^my_money_.*\.json$/i.test(f.name)) return;
       const gFolder = String(f.g || '').trim();
       if (gFolder === APP_CONFIG.receiptsSubFolder || gFolder.startsWith(APP_CONFIG.receiptsSubFolder + ' / ')) return;
+      if (gFolder === vouchersFolderPath || gFolder.startsWith(vouchersFolderPath + ' / ')) return;
       if ((f.id && linkedFileIds.has(f.id)) || (f.webViewLink && linkedFileLinks.has(f.webViewLink))) return;
       const baseTitle = f.name.replace(/\.[^.]+$/, '');
       const tNorm = normDocKey(baseTitle);
@@ -2685,6 +2695,7 @@ async function saveWarrantyAction() {
 
 let lastFireVib = 0, qTimer = 0;
 document.addEventListener('input', e => {
+  if (window.Vouchers && Vouchers.handleInput && Vouchers.handleInput(e)) return;
   if (e.target.dataset.q !== undefined) {
     S.pv.q = e.target.value; S.pv.dr = null;
     clearTimeout(qTimer);
@@ -3809,6 +3820,7 @@ function syncGlFormFromDom() {
 }
 
 document.addEventListener('change', e => {
+  if (window.Vouchers && Vouchers.handleChange && Vouchers.handleChange(e)) return;
   if ((e.target.id === 'gl-f-cover-inp' || e.target.id === 'gl-f-cover-cam') && S.glForm) {
     const file = e.target.files && e.target.files[0];
     if (file) { syncGlFormFromDom(); S.glPendingCover = file; draw(true) }
@@ -4397,6 +4409,7 @@ function draw(skipAnim = false) {
   animNums(skipAnim);
   if (window.TG) TG.apply();
   if (window.IMG) IMG.hydrate();
+  if (window.Vouchers && Vouchers.afterDraw) Vouchers.afterDraw();
 }
 
 const scrbCache = new WeakMap();
@@ -4462,6 +4475,7 @@ document.addEventListener('pointerup', e => {
 document.addEventListener('pointercancel', () => clearScrbHold(false));
 
 document.addEventListener('click', async e => {
+  if (window.Vouchers && Vouchers.handleClick && Vouchers.handleClick(e)) return;
   const sum = e.target.closest('details.ct > summary');
   if (sum && !rmRed()) {
     const det = sum.parentElement, body = det.querySelector('.ct-body');
@@ -4490,7 +4504,7 @@ document.addEventListener('click', async e => {
   const pwNav = e.target.closest('[data-pw-nav]');
   if (pwNav) { switchTab(pwNav.dataset.pwNav); return; }
 
-  const b = e.target.closest('button,[data-y],[data-r],[data-x],[data-n],[data-dn],[data-dot],[data-ex],[data-ex-share],[data-fw],[data-ftog],[data-up-top],[data-sub],[data-mp-open],[data-mp-close],[data-med-tog],[data-med-sz],[data-med-mv],[data-med-reset],[data-hed-tog],[data-hed-mv],[data-hed-vis],[data-hed-reset],[data-quick-gl],[data-w-open],[data-w-view],[data-wv-close],[data-w-edit],[data-w-close],[data-wm],[data-w-save],[data-w-del],[data-w-uncover],[data-w-rm-att],[data-w-rm-pend],[data-wrs],[data-wrc],[data-glf],[data-gls],[data-gl-open],[data-gl-close],[data-gl-zoom],[data-gl-zoom-close],[data-gl-edit],[data-gl-tog],[data-gl-type],[data-gl-prio],[data-gl-save],[data-gl-del],[data-dcs],[data-dcv],[data-dc-edit],[data-dc-del],[data-dc-save],[data-dc-close],[data-cp-open],[data-cp-close],[data-cp-add-open],[data-cp-add-close],[data-cp-add-save],[data-cp-redeem-all],[data-cp-save],[data-cp-del],[data-alert-go],[data-gs-open],[data-gs-close],[data-gs-wr],[data-gs-gl],[data-gs-ym],[data-gs-tab],[data-gs-sub],[data-l],[data-sync],[data-sync-consent],[data-qa-tog],[data-qa-reset],[data-qa-mv],[data-qa-vis]');
+  const b = e.target.closest('button,[data-y],[data-r],[data-x],[data-n],[data-dn],[data-dot],[data-ex],[data-ex-share],[data-fw],[data-ftog],[data-up-top],[data-sub],[data-mp-open],[data-mp-close],[data-med-tog],[data-med-sz],[data-med-mv],[data-med-reset],[data-hed-tog],[data-hed-mv],[data-hed-vis],[data-hed-reset],[data-quick-gl],[data-w-open],[data-w-view],[data-wv-close],[data-w-edit],[data-w-close],[data-wm],[data-w-save],[data-w-del],[data-w-uncover],[data-w-rm-att],[data-w-rm-pend],[data-wrs],[data-wrc],[data-glf],[data-gls],[data-gl-open],[data-gl-close],[data-gl-zoom],[data-gl-zoom-close],[data-gl-edit],[data-gl-tog],[data-gl-type],[data-gl-prio],[data-gl-save],[data-gl-del],[data-dcs],[data-dcv],[data-dc-edit],[data-dc-del],[data-dc-save],[data-dc-close],[data-alert-go],[data-gs-open],[data-gs-close],[data-gs-wr],[data-gs-gl],[data-gs-ym],[data-gs-tab],[data-gs-sub],[data-l],[data-sync],[data-sync-consent],[data-qa-tog],[data-qa-reset],[data-qa-mv],[data-qa-vis]');
   if (!b) { if (!token && ls('rt') && navigator.onLine !== false) refresh().then(ok => ok && load()); return }
   if (b.classList.contains('ms-back') && e.target !== b) return;
   if ('gsOpen' in b.dataset) {
@@ -4526,6 +4540,7 @@ document.addEventListener('click', async e => {
     clearGsTimer();
     vib(8); S.gsOpen = false; S.tab = 'more'; S.sub = b.dataset.gsSub; draw(); scrollTo(0, 0);
     if ((S.sub === 'dc' || S.sub === 'wr') && token && (!S.files || S.files === 'err')) loadFiles();
+    if (S.sub === 'cp' && window.Vouchers && Vouchers.onEnterScreen) Vouchers.onEnterScreen(true);
     return;
   }
   if (b.dataset.alertGo) {
@@ -4535,6 +4550,7 @@ document.addEventListener('click', async e => {
     if (act === 'wr' && b.dataset.alertId) S.wViewId = b.dataset.alertId;
     draw(); scrollTo(0, 0);
     if ((act === 'dc' || act === 'wr') && token && (!S.files || S.files === 'err')) loadFiles();
+    if (act === 'cp' && window.Vouchers && Vouchers.onEnterScreen) Vouchers.onEnterScreen(true);
     return;
   }
   if (b.dataset.dcs !== undefined) {
@@ -4686,28 +4702,6 @@ document.addEventListener('click', async e => {
         S.glSort = 'manual';
         draw(true);
       }
-    }
-    return;
-  }
-  if ('cpOrdTog' in b.dataset) {
-    vib(8); S.cpOrderEdit = !S.cpOrderEdit; draw(true); return;
-  }
-  if ('cpOrdReset' in b.dataset) {
-    vib(8); S.cpOrder = null; ls('cp_order', null); draw(true); return;
-  }
-  if (b.dataset.cpMv) {
-    vib(6);
-    const [idxStr, dirStr] = b.dataset.cpMv.split(':');
-    const idx = Number(idxStr), dir = Number(dirStr) || 0;
-    const ordered = getOrderedCoupons(S.cp);
-    const ni = idx + dir;
-    if (idx >= 0 && ni >= 0 && ni < ordered.length) {
-      const keys = ordered.map(x => cpKeyOf(x.c));
-      const tmp = keys[idx];
-      keys[idx] = keys[ni];
-      keys[ni] = tmp;
-      saveCouponOrderKeys(keys);
-      draw(true);
     }
     return;
   }
@@ -4935,7 +4929,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.od) openDoc(decodeURIComponent(b.dataset.od), decodeURIComponent(b.dataset.op || ''));
   if (b.dataset.r) { vib(6); S.pv.dr = { r: decodeURIComponent(b.dataset.r), k: b.dataset.k, p: b.dataset.p === '' ? null : +b.dataset.p }; draw(); toDr() }
   if ('fl' in b.dataset) loadFiles();
-  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'cp' && hasSalCpDirty() && navigator.onLine !== false) syncSalCpToDrive(); if (S.sub == 'sl') { if (hasSalCpDirty()) syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { if (hasSalCpDirty()) syncSalCpToDrive(); else { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
+  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'cp' && window.Vouchers && Vouchers.onEnterScreen) Vouchers.onEnterScreen(true); if (S.sub == 'sl') { if (hasSalCpDirty()) syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { if (hasSalCpDirty()) syncSalCpToDrive(); else { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
   if ('dcf' in b.dataset) { vib(6); S.dcf = decodeURIComponent(b.dataset.dcf); draw() }
   if (b.dataset.l) { open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener'); return; }
 
@@ -4972,89 +4966,10 @@ document.addEventListener('click', async e => {
     }
     return;
   }
-  if (b.dataset.cpOpen !== undefined) {
-    vib(6); S.cpIdx = +b.dataset.cpOpen; S.cpEdit = false; draw(true); return;
-  }
-  if ('cpClose' in b.dataset) {
-    vib(6); S.cpIdx = null; S.cpEdit = false; draw(true); return;
-  }
-  if ('cpAddOpen' in b.dataset) {
-    vib(8); S.cpAddOpen = true; S.cpIdx = null; draw(true);
-    setTimeout(() => { const el = document.getElementById('cp-add-name'); el && el.focus(); }, 60);
-    return;
-  }
-  if ('cpAddClose' in b.dataset) {
-    vib(6); S.cpAddOpen = false; draw(true); return;
-  }
-  if ('cpAddSave' in b.dataset) {
-    vib(10);
-    const name = (document.getElementById('cp-add-name')?.value || '').trim();
-    const amt = Math.max(0, Number(document.getElementById('cp-add-amt')?.value) || 0);
-    const code = (document.getElementById('cp-add-code')?.value || '').trim();
-    if (!name) { showToast('נא להזין שם קופון / רשת'); return; }
-    addNewCouponRow(name, amt, code);
-    saveSnap();
-    scheduleSalCpSync(1200, true);
-    S.cpAddOpen = false;
-    showToast('נשמר במכשיר');
-    draw(true);
-    return;
-  }
-  if (b.dataset.cpRedeemAll !== undefined) {
-    vib(10);
-    const idx = +b.dataset.cpRedeemAll;
-    if (S.cp[idx]) {
-      const curItem = S.cp[idx];
-      syncCouponEditToRows(idx, curItem.n, 0, curItem.c || '', true);
-      saveSnap(); scheduleSalCpSync(1200, true); S.cpIdx = null; showToast('נשמר במכשיר'); draw(true);
-    }
-    return;
-  }
-  if (b.dataset.cpSave !== undefined) {
-    vib(8);
-    const idx = +b.dataset.cpSave;
-    if (S.cp[idx]) {
-      const name = (document.getElementById('cp-f-name')?.value || '').trim() || S.cp[idx].n;
-      const amt = Math.max(0, Number(document.getElementById('cp-f-amt')?.value) || 0);
-      const code = (document.getElementById('cp-f-code')?.value || '').trim();
-      syncCouponEditToRows(idx, name, amt, code, amt <= 0);
-      saveSnap(); scheduleSalCpSync(1200, true); S.cpIdx = null; showToast('נשמר במכשיר'); draw(true);
-    }
-    return;
-  }
-  if (b.dataset.cpDel !== undefined) {
-    const idx = +b.dataset.cpDel;
-    if (S.cp[idx] && confirm(`למחוק את הקופון "${S.cp[idx].n}"?`)) {
-      vib(10);
-      Vouchers.softDeleteRow(S, idx);
-      saveSnap(); scheduleSalCpSync(1200, true); S.cpIdx = null; showToast('נשמר במכשיר'); draw(true);
-    }
-    return;
-  }
-  if (b.dataset.c !== undefined) {
-    vib(10); const c = S.cp[+b.dataset.c];
-    const code = String(c && c.c || '').trim(), url = cpUrlOf(code);
-    if (url) { open(url, '_blank', 'noopener'); return; }
-    if (code) {
-      const onCopied = () => { b.textContent = 'הועתק ✓'; b.classList.add('ok'); showToast('קוד הקופון הועתק ללוח ✓') };
-      const copyFallback = () => {
-        const ta = document.createElement('textarea');
-        ta.value = code; ta.style.position = 'fixed'; ta.style.opacity = '0';
-        document.body.appendChild(ta); ta.select();
-        try { if (document.execCommand('copy')) onCopied(); } catch (err) { }
-        ta.remove();
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(code).then(onCopied).catch(copyFallback);
-      } else {
-        copyFallback();
-      }
-    }
-    return;
-  }
 });
 
 document.addEventListener('keydown', e => {
+  if (window.Vouchers && Vouchers.handleKeydown && Vouchers.handleKeydown(e)) return;
   if (e.key === 'Enter' && e.target && e.target.id === 'gs-input') {
     e.preventDefault();
     clearGsTimer();
@@ -5068,8 +4983,6 @@ document.addEventListener('keydown', e => {
   if (S.wForm) { if (S.wSaving) return; S.wForm = null; S.wPendingCover = null; S.wPendingFiles = []; S.wErr = ''; draw(true); return }
   if (S.wViewId) { S.wViewId = ''; draw(true); return }
   if (S.dcForm) { S.dcForm = null; draw(true); return }
-  if (S.cpAddOpen) { S.cpAddOpen = false; draw(true); return }
-  if (S.cpIdx !== null && S.cpIdx !== undefined) { S.cpIdx = null; S.cpEdit = false; draw(true); return }
   if (S.glForm) { if (S.glSaving) return; S.glForm = null; S.glPendingCover = null; S.glErr = ''; draw(true); return }
   if (S.pick) { S.pick = null; draw(true); return }
 });
@@ -5113,6 +5026,9 @@ window._onShopLoaded = () => {
     initXlsxWorker();
     if (token) load();
     else if (ls('rt')) refresh().then(ok => { if (ok) load(); else if ($('nav').hidden) fail('פג תוקף החיבור לדרייב, יש להתחבר מחדש') });
+    else if (!$('nav').hidden && window.Vouchers && Vouchers.checkPendingShare) Vouchers.checkPendingShare();
+  } else if (!$('nav').hidden && window.Vouchers && Vouchers.checkPendingShare) {
+    Vouchers.checkPendingShare();
   }
   window.addEventListener('offline', () => { if (!$('nav').hidden) draw(true) });
   window.addEventListener('online', () => {

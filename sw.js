@@ -1,4 +1,9 @@
-const C = 'money-v44';
+const C = 'money-v45';
+const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+const JSBARCODE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js';
+const QRCODE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+const CDN_ASSETS = [XLSX_URL, JSBARCODE_URL, QRCODE_URL];
+
 const CORE_ASSETS = [
   './',
   'index.html',
@@ -13,9 +18,59 @@ const CORE_ASSETS = [
 const OPTIONAL_ASSETS = [
   'icon-192.png',
   'xlsx-worker.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'
+  ...CDN_ASSETS
 ];
-const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+
+const SHARE_DB = 'my_money_share_db';
+const SHARE_STORE = 'pending';
+
+function openShareDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SHARE_DB, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(SHARE_STORE)) {
+        req.result.createObjectStore(SHARE_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveSharedPayload(payload) {
+  const db = await openShareDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SHARE_STORE, 'readwrite');
+    tx.objectStore(SHARE_STORE).put(payload, 'latest');
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+async function handleShareTarget(request) {
+  try {
+    const formData = await request.formData();
+    const title = String(formData.get('title') || '');
+    const text = String(formData.get('text') || '');
+    const url = String(formData.get('url') || '');
+    const rawFiles = [...formData.getAll('files'), ...formData.getAll('media')];
+    const files = [];
+    for (const f of rawFiles) {
+      if (f && typeof f === 'object' && typeof f.arrayBuffer === 'function' && f.size > 0) {
+        const buf = await f.arrayBuffer();
+        files.push({
+          name: f.name || 'shared',
+          type: f.type || 'application/octet-stream',
+          data: buf
+        });
+      }
+    }
+    await saveSharedPayload({ title, text, url, files, ts: Date.now() });
+  } catch (err) {
+    // Redirect cleanly back to app even if payload read failed
+  }
+  return Response.redirect(new URL('./?shared=1', self.location.href).href, 303);
+}
 
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -36,10 +91,14 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
+  if (e.request.method === 'POST' && url.origin === location.origin && url.searchParams.has('share-target')) {
+    e.respondWith(handleShareTarget(e.request));
+    return;
+  }
+  if (e.request.method !== 'GET') return;
   const isSameOrigin = url.origin === location.origin;
-  const isAppAsset = isSameOrigin || url.href === XLSX_URL;
+  const isAppAsset = isSameOrigin || CDN_ASSETS.includes(url.href);
   if (!isAppAsset) return;
 
   if (isSameOrigin) {
