@@ -10,6 +10,7 @@ const APP_CONFIG = Object.assign({
   },
   shoppingFileName: 'my_money_shopping.json',
   salaryFileName: 'my_money_salary.json',
+  carFileName: 'my_money_car.json',
   salCpFileName: 'שכר_וקופונים.xlsx',
   receiptsRootFolder: 'Sedrix',
   receiptsSubFolder: 'קבלות ואחריות',
@@ -741,6 +742,7 @@ async function load() {
       }
 
       S.syncAt = Date.now();
+      if (window.Car && Car.sync && token && navigator.onLine !== false) Car.sync('pull', true);
       saveSnap();
       [['exp', expRes], ['inv', invRes], ['ins', insRes], ['mort', mortRes], ['salcp', salCpRes]].forEach(([k, r]) => { if (r.status === 'fulfilled' && !r.value.unchanged && fileSig[k]) ls('fm_' + k, fileSig[k]) });
       recordNetWorthSnap();
@@ -2281,9 +2283,10 @@ function getMoreList() {
     ins: { id: 'ins', i: '🛡️', t: 'ביטוח חיים', s: 'לוח תשלומים והתקדמות', bdg: insNx && insNx.a ? fmt(insNx.a) + '/חודש' : '', wide: false, col: '#06b6d4' },
     dc: { id: 'dc', i: '📁', t: 'מסמכים ותוקפים', s: 'דרכון, רישיון וביטוחים', bdg: dcCnt, wide: false, col: '#f59e0b' },
     wr: { id: 'wr', i: '🧾', t: 'אחריות וקבלות', s: 'קבלות, תוקף אחריות וקטגוריות', bdg: wrCnt, wide: false, col: '#10b981' },
-    sl: { id: 'sl', i: '🧮', t: 'מחשבון שכר', s: 'סימולטור משמרות ונטו', bdg: calcSalNet() > 0 ? fmt(calcSalNet()) : '', wide: false, col: '#8b5cf6' }
+    sl: { id: 'sl', i: '🧮', t: 'מחשבון שכר', s: 'סימולטור משמרות ונטו', bdg: calcSalNet() > 0 ? fmt(calcSalNet()) : '', wide: false, col: '#8b5cf6' },
+    car: { id: 'car', i: '🚗', t: 'רכב ותחבורה', s: 'דלק, ביטוח, טסט, טיפולים ופילוח', bdg: window.Car && Car.getBadge ? Car.getBadge(S) : '', wide: true, col: '#f97316' }
   };
-  const defOrder = ['fire', 'gl', 'mt', 'cp', 'ins', 'dc', 'wr', 'sl'];
+  const defOrder = ['fire', 'gl', 'mt', 'car', 'cp', 'ins', 'dc', 'wr', 'sl'];
   let cfg = Array.isArray(S.moreLayout) ? S.moreLayout.filter(x => x && catalog[x.id]) : [];
   const seen = new Set(cfg.map(x => x.id));
   defOrder.forEach(id => { if (!seen.has(id)) cfg.push({ id, wide: catalog[id].wide }) });
@@ -2294,7 +2297,7 @@ function saveMoreList(list) {
   ls('more_layout', JSON.stringify(S.moreLayout));
 }
 function more() {
-  const views = { ins, cp, dc, wr, mt, sl, gl, fire: fireView };
+  const views = { ins, cp, dc, wr, mt, sl, gl, fire: fireView, car: () => window.Car ? Car.render(S) : '' };
   if (S.sub && views[S.sub]) return `<button class="pr" data-sub="" style="margin:4px 0 10px">← חזרה</button>` + views[S.sub]();
   S.sub = '';
   if (S.files == null && token && navigator.onLine !== false) setTimeout(() => { if (S.files == null && !S.sub) loadFiles() }, 0);
@@ -2696,6 +2699,7 @@ async function saveWarrantyAction() {
 let lastFireVib = 0, qTimer = 0;
 document.addEventListener('input', e => {
   if (window.Vouchers && Vouchers.handleInput && Vouchers.handleInput(e)) return;
+  if (window.Car && Car.handleInput && Car.handleInput(e)) return;
   if (e.target.dataset.q !== undefined) {
     S.pv.q = e.target.value; S.pv.dr = null;
     clearTimeout(qTimer);
@@ -3821,6 +3825,7 @@ function syncGlFormFromDom() {
 
 document.addEventListener('change', e => {
   if (window.Vouchers && Vouchers.handleChange && Vouchers.handleChange(e)) return;
+  if (window.Car && Car.handleChange && Car.handleChange(e)) return;
   if ((e.target.id === 'gl-f-cover-inp' || e.target.id === 'gl-f-cover-cam') && S.glForm) {
     const file = e.target.files && e.target.files[0];
     if (file) { syncGlFormFromDom(); S.glPendingCover = file; draw(true) }
@@ -4477,6 +4482,7 @@ document.addEventListener('pointercancel', () => clearScrbHold(false));
 
 document.addEventListener('click', async e => {
   if (window.Vouchers && Vouchers.handleClick && Vouchers.handleClick(e)) return;
+  if (window.Car && Car.handleClick && Car.handleClick(e)) return;
   const sum = e.target.closest('details.ct > summary');
   if (sum && !rmRed()) {
     const det = sum.parentElement, body = det.querySelector('.ct-body');
@@ -4930,7 +4936,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.od) openDoc(decodeURIComponent(b.dataset.od), decodeURIComponent(b.dataset.op || ''));
   if (b.dataset.r) { vib(6); S.pv.dr = { r: decodeURIComponent(b.dataset.r), k: b.dataset.k, p: b.dataset.p === '' ? null : +b.dataset.p }; draw(); toDr() }
   if ('fl' in b.dataset) loadFiles();
-  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'cp' && window.Vouchers && Vouchers.onEnterScreen) Vouchers.onEnterScreen(true); if (S.sub == 'sl') { if (hasSalCpDirty()) syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { if (hasSalCpDirty()) syncSalCpToDrive(); else { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
+  if ('sub' in b.dataset) { vib(8); S.sub = b.dataset.sub; draw(); scrollTo(0, 0); if (S.sub == 'dc' && token && (!S.files || S.files === 'err')) loadFiles(); if (S.sub == 'wr') { if (token && (!S.files || S.files === 'err')) loadFiles(); if (window._shopSync) window._shopSync('pull', true) } if (S.sub == 'cp' && window.Vouchers && Vouchers.onEnterScreen) Vouchers.onEnterScreen(true); if (S.sub == 'car' && window.Car && Car.onEnterScreen) Car.onEnterScreen(); if (S.sub == 'sl') { if (hasSalCpDirty()) syncSalCpToDrive(); else if (token) getSalCpBuffer('salcp').then(buf => { if (buf) { if (hasSalCpDirty()) syncSalCpToDrive(); else { applySalCpData(parseSalCpBuffer(buf)); saveSnap(); if (fileSig.salcp) ls('fm_salcp', fileSig.salcp); } } S.salCpErr = ''; draw(true); }).catch(e => { S.salCpErr = (e && e.message) ? e.message : String(e || ''); draw(true); }); } }
   if ('dcf' in b.dataset) { vib(6); S.dcf = decodeURIComponent(b.dataset.dcf); draw() }
   if (b.dataset.l) { open(fixDriveUrl(decodeURIComponent(b.dataset.l)), '_blank', 'noopener'); return; }
 
@@ -4971,6 +4977,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('keydown', e => {
   if (window.Vouchers && Vouchers.handleKeydown && Vouchers.handleKeydown(e)) return;
+  if (window.Car && Car.handleKeydown && Car.handleKeydown(e)) return;
   if (e.key === 'Enter' && e.target && e.target.id === 'gs-input') {
     e.preventDefault();
     clearGsTimer();
@@ -5036,6 +5043,7 @@ window._onShopLoaded = () => {
     if (!$('nav').hidden) draw(true);
     if (salPendingPush || ls(SAL_DIRTY_PUSH_KEY) === '1') scheduleSalBackup(300);
     if (salCpPendingPush || ls(SALCP_DIRTY_KEY) === '1') scheduleSalCpSync(300);
+    if (window.Car && Car.sync) Car.sync('pull', true);
     if (token || ls('rt')) {
       if (!S.syncAt || Date.now() - S.syncAt > 5 * 60 * 1e3) {
         (token ? Promise.resolve(true) : refresh()).then(ok => ok && load());

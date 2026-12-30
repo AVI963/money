@@ -1,4 +1,4 @@
-const C = 'money-v46';
+const C = 'money-v47';
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 const JSBARCODE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js';
 const QRCODE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
@@ -13,6 +13,7 @@ const CORE_ASSETS = [
   'imgcache.js',
   'vouchers.js',
   'shop.js',
+  'car.js',
   'manifest.json'
 ];
 const OPTIONAL_ASSETS = [
